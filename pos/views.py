@@ -8,7 +8,7 @@ import re
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from django.shortcuts import render
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -1632,13 +1632,166 @@ def api_validar_supervisor_pos(request):
     })
 
 
-def _construir_detalle_ticket_devolucion(header: PosTicketHeader, politica: Dict[str, Any]) -> Dict[str, Any]:
+def _columnas_tabla_pos_oracle(tabla: str) -> Set[str]:
+    """
+    Consulta USER_TAB_COLUMNS (alias utc) en Oracle 11g para verificar las columnas reales de `tabla`.
+    Nunca lanza excepciones.
+    """
+    try:
+        with get_oracle_connection().cursor() as cursor:
+            cursor.execute(
+                "SELECT utc.COLUMN_NAME FROM USER_TAB_COLUMNS utc WHERE utc.TABLE_NAME = %s",
+                [str(tabla or '').strip().upper()],
+            )
+            return {str(r[0]).strip().upper() for r in cursor.fetchall() if r and r[0]}
+    except Exception as exc:
+        logger.warning(f"POS: no se pudo consultar USER_TAB_COLUMNS para {tabla}: {exc}")
+        return set()
+
+
+def _buscar_terceros_criterio_oracle(criterio: str) -> Dict[str, Dict[str, str]]:
+    """
+    Busca en CO_TERCEROS (alias ter, verificando columnas reales vía USER_TAB_COLUMNS como
+    ID_TERCERO, COD_TERCERO, NIT, NUM_DOCUMENTO, NOM_TERCERO) todos los terceros cuyo COD_TERCERO
+    o NIT coincida con `criterio` (exacto o limpiando espacios/guiones) o cuyo nombre coincida
+    parcialmente si `criterio` no es numérico.
+    Retorna {id_tercero: {'id_tercero': ..., 'cod_tercero': ..., 'nom_tercero': ...}}.
+    """
+    crit_raw = str(criterio or '').strip()
+    if not crit_raw:
+        return {}
+
+    crit_up = crit_raw.upper()
+    crit_limpio = re.sub(r'[\s\-\.]', '', crit_up)
+    crit_sin_dv = _nit_sin_dv(crit_up)
+    es_numerico = bool(crit_limpio and crit_limpio.isdigit())
+
+    cols_ter = _columnas_tabla_pos_oracle('CO_TERCEROS')
+    if not cols_ter:
+        cols_ter = {'ID_TERCERO', 'COD_TERCERO', 'NOM_TERCERO'}
+
+    cols_cod = [c for c in ('COD_TERCERO', 'NIT', 'NUM_DOCUMENTO', 'DOCUMENTO') if c in cols_ter]
+    if not cols_cod:
+        cols_cod = ['COD_TERCERO']
+    col_nom = next((c for c in ('NOM_TERCERO', 'RAZON_SOCIAL', 'NOMBRE') if c in cols_ter), 'NOM_TERCERO')
+    col_cod_principal = cols_cod[0]
+
+    condiciones: List[str] = ["UPPER(TRIM(ter.ID_TERCERO)) = %s"]
+    params: List[str] = [crit_up]
+
+    if crit_limpio and crit_limpio != crit_up:
+        condiciones.append("UPPER(REPLACE(REPLACE(TRIM(ter.ID_TERCERO), '-', ''), ' ', '')) = %s")
+        params.append(crit_limpio)
+
+    for col_c in cols_cod:
+        condiciones.append(f"UPPER(TRIM(ter.{col_c})) = %s")
+        params.append(crit_up)
+        if crit_limpio:
+            condiciones.append(f"UPPER(REPLACE(REPLACE(TRIM(ter.{col_c}), '-', ''), ' ', '')) = %s")
+            params.append(crit_limpio)
+        if crit_sin_dv and crit_sin_dv != crit_limpio and len(crit_sin_dv) >= 5:
+            condiciones.append(f"UPPER(REPLACE(REPLACE(TRIM(ter.{col_c}), '-', ''), ' ', '')) = %s")
+            params.append(crit_sin_dv)
+            condiciones.append(f"UPPER(TRIM(ter.{col_c})) LIKE %s")
+            params.append(f"{crit_sin_dv}-%")
+        condiciones.append(f"UPPER(TRIM(ter.{col_c})) LIKE %s")
+        params.append(f"%{crit_up}%")
+
+    if not es_numerico or len(crit_limpio) < 5:
+        condiciones.append(f"UPPER(ter.{col_nom}) LIKE %s")
+        params.append(f"%{crit_up}%")
+
+    where_sql = " OR ".join(condiciones)
+    sql = (
+        "SELECT * FROM ("
+        f"SELECT ter.ID_TERCERO, ter.{col_cod_principal}, ter.{col_nom} "
+        "FROM CO_TERCEROS ter "
+        f"WHERE {where_sql} "
+        f"ORDER BY CASE WHEN UPPER(TRIM(ter.{col_cod_principal})) = %s THEN 0 ELSE 1 END, ter.{col_nom}"
+        ") WHERE ROWNUM <= 50"
+    )
+    params.append(crit_up)
+
+    hallados: Dict[str, Dict[str, str]] = {}
+    try:
+        with get_oracle_connection().cursor() as cursor:
+            cursor.execute(sql, params)
+            for row in cursor.fetchall():
+                id_t = str(row[0] or '').strip()
+                if not id_t:
+                    continue
+                cod_t = str(row[1] or '').strip() or id_t
+                nom_t = str(row[2] or '').strip()
+                hallados[id_t] = {
+                    'id_tercero': id_t,
+                    'cod_tercero': cod_t,
+                    'nom_tercero': nom_t,
+                }
+    except Exception as exc:
+        logger.warning(f"POS: no se pudo consultar CO_TERCEROS por criterio '{crit_raw}': {exc}")
+    return hallados
+
+
+def _mapa_terceros_por_ids_oracle(ids_terceros: Set[str]) -> Dict[str, Dict[str, str]]:
+    """
+    Resuelve en lote sobre CO_TERCEROS (alias ter) el COD_TERCERO / NIT y NOM_TERCERO para un
+    conjunto de ID_TERCERO almacenados en PosTicketHeader.
+    """
+    limpios = sorted({str(i or '').strip() for i in ids_terceros if str(i or '').strip()})
+    if not limpios:
+        return {}
+
+    cols_ter = _columnas_tabla_pos_oracle('CO_TERCEROS')
+    if not cols_ter:
+        cols_ter = {'ID_TERCERO', 'COD_TERCERO', 'NOM_TERCERO'}
+    col_cod = next((c for c in ('COD_TERCERO', 'NIT', 'NUM_DOCUMENTO', 'DOCUMENTO') if c in cols_ter), 'COD_TERCERO')
+    col_nom = next((c for c in ('NOM_TERCERO', 'RAZON_SOCIAL', 'NOMBRE') if c in cols_ter), 'NOM_TERCERO')
+
+    resultado: Dict[str, Dict[str, str]] = {}
+    try:
+        marcadores = ','.join(['%s'] * len(limpios))
+        sql = (
+            f"SELECT ter.ID_TERCERO, ter.{col_cod}, ter.{col_nom} "
+            f"FROM CO_TERCEROS ter "
+            f"WHERE TRIM(ter.ID_TERCERO) IN ({marcadores}) OR TRIM(ter.{col_cod}) IN ({marcadores})"
+        )
+        with get_oracle_connection().cursor() as cursor:
+            cursor.execute(sql, limpios + limpios)
+            for row in cursor.fetchall():
+                id_t = str(row[0] or '').strip()
+                cod_t = str(row[1] or '').strip() or id_t
+                nom_t = str(row[2] or '').strip()
+                info = {'id_tercero': id_t, 'cod_tercero': cod_t, 'nom_tercero': nom_t}
+                if id_t:
+                    resultado[id_t] = info
+                if cod_t and cod_t not in resultado:
+                    resultado[cod_t] = info
+    except Exception as exc:
+        logger.warning(f"POS: no se pudieron resolver terceros en lote desde CO_TERCEROS: {exc}")
+    return resultado
+
+
+def _construir_detalle_ticket_devolucion(
+    header: PosTicketHeader,
+    politica: Dict[str, Any],
+    tercero_info: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     """
     Serializa un PosTicketHeader junto con sus líneas y saldos disponibles para devolución.
     """
     sqlite_alias = router.db_for_read(PosTicketHeader)
     items = list(header.items.using(sqlite_alias).order_by('id'))
     calculo = _calcular_ticket(header, items)
+
+    if tercero_info is None:
+        id_t_hdr = str(header.id_tercero or '').strip()
+        if id_t_hdr and id_t_hdr != CONSUMIDOR_FINAL:
+            tercero_info = _mapa_terceros_por_ids_oracle({id_t_hdr}).get(id_t_hdr, {})
+        else:
+            tercero_info = {}
+
+    cod_tercero_val = str((tercero_info or {}).get('cod_tercero') or header.id_tercero or '').strip()
+    nom_tercero_val = str(header.nom_tercero or (tercero_info or {}).get('nom_tercero') or '').strip()
 
     # Suma de cantidades ya devueltas por cada línea del tiquete
     ids_detalle = [it.id for it in items]
@@ -1703,7 +1856,10 @@ def _construir_detalle_ticket_devolucion(header: PosTicketHeader, politica: Dict
         'turno_id': header.turno_id,
         'caja_id': header.turno.caja_id if header.turno_id else '',
         'id_tercero': header.id_tercero,
-        'nom_tercero': header.nom_tercero,
+        'cod_tercero': cod_tercero_val,
+        'nit': cod_tercero_val,
+        'nom_tercero': nom_tercero_val,
+        'nombre_cliente': nom_tercero_val,
         'fch_ticket': fecha_emision.strftime('%Y-%m-%d %H:%M:%S'),
         'dias_transcurridos': dias_transcurridos,
         'dias_max_devolucion': dias_max,
@@ -1779,26 +1935,64 @@ def api_ticket_detalle_devolucion(request):
             'politica_devoluciones': _serializar_politica_devoluciones(politica),
         })
 
-    # Búsqueda por cliente (?cliente=<nit_o_nombre>) dentro de POS_DIAS_MAX_DEVOLUCION días
+    # Búsqueda por cliente (?cliente=<cod_tercero_nit_o_nombre>) dentro de POS_DIAS_MAX_DEVOLUCION días:
+    # 1) Primero resuelve en CO_TERCEROS (alias ter) los ID_TERCERO cuyo COD_TERCERO/NIT o nombre coincida.
+    terceros_oracle = _buscar_terceros_criterio_oracle(cliente)
+    ids_terceros_hallados: Set[str] = set()
+    for id_t, info_t in terceros_oracle.items():
+        ids_terceros_hallados.add(id_t)
+        if info_t.get('cod_tercero'):
+            ids_terceros_hallados.add(info_t['cod_tercero'])
+
+    cliente_limpio = re.sub(r'[\s\-\.]', '', cliente)
+    filtro_cliente = Q(id_tercero__iexact=cliente) | Q(id_tercero__icontains=cliente) | Q(nom_tercero__icontains=cliente)
+    if cliente_limpio and cliente_limpio != cliente:
+        filtro_cliente = (
+            filtro_cliente
+            | Q(id_tercero__iexact=cliente_limpio)
+            | Q(id_tercero__icontains=cliente_limpio)
+        )
+    if ids_terceros_hallados:
+        filtro_cliente = filtro_cliente | Q(id_tercero__in=list(ids_terceros_hallados))
+
     fecha_corte = datetime.now(BOGOTA_TZ).replace(tzinfo=None) - timedelta(days=dias_max)
-    qs = (
+    qs = list(
         PosTicketHeader.objects.using(sqlite_alias)
         .select_related('turno')
         .filter(
             token_empresa=token,
             fch_ticket__gte=fecha_corte,
         )
-        .filter(Q(id_tercero__icontains=cliente) | Q(nom_tercero__icontains=cliente))
+        .filter(filtro_cliente)
         .order_by('-fch_ticket')[:30]
     )
+
+    # Completar metadatos de COD_TERCERO/NIT para cualquier id_tercero de los tiquetes que no estuviera en terceros_oracle
+    ids_faltantes = {
+        str(tk.id_tercero or '').strip()
+        for tk in qs
+        if str(tk.id_tercero or '').strip()
+        and str(tk.id_tercero or '').strip() != CONSUMIDOR_FINAL
+        and str(tk.id_tercero or '').strip() not in terceros_oracle
+    }
+    if ids_faltantes:
+        terceros_oracle.update(_mapa_terceros_por_ids_oracle(ids_faltantes))
+
     resumen_tickets = []
     for tk in qs:
         fch = _fecha_bogota(tk.fch_ticket)
+        id_t_tk = str(tk.id_tercero or '').strip()
+        info_ter = terceros_oracle.get(id_t_tk, {})
+        cod_ter = str(info_ter.get('cod_tercero') or id_t_tk).strip()
+        nom_ter = str(tk.nom_tercero or info_ter.get('nom_tercero') or '').strip()
         resumen_tickets.append({
             'ticket_id': tk.numero_ticket,
             'fch_ticket': fch.strftime('%Y-%m-%d %H:%M:%S'),
-            'id_tercero': tk.id_tercero,
-            'nom_tercero': tk.nom_tercero,
+            'id_tercero': id_t_tk,
+            'cod_tercero': cod_ter,
+            'nit': cod_ter,
+            'nom_tercero': nom_ter,
+            'nombre_cliente': nom_ter,
             'tot_ticket': float(_r2(tk.tot_ticket)),
             'caja_id': tk.turno.caja_id if tk.turno_id else '',
         })
@@ -1815,9 +2009,11 @@ def api_articulo_devolucion_libre(request):
     """
     GET /pos/api/devoluciones/articulo-libre/?codigo=<ean_o_sku>
     Para devoluciones sin factura (sin_factura=True cuando POS_PERMITE_DEV_SIN_FACTURA == 'S'):
-    Busca el artículo activo en Oracle (IN_ARTICULOS + IN_GRAVAMENES) con alias de múltiples letras,
-    y calcula el precio conservador: el menor precio_unitario_neto registrado en PosTicketDetail del tenant
-    durante los últimos POS_DIAS_MAX_DEVOLUCION días (o el precio de lista base si no hay ventas recientes).
+    Consulta únicamente la cabecera del artículo terminado en IN_ARTICULOS (alias art) + IN_GRAVAMENES (alias grav)
+    por ID_ARTICULO, COD_ARTICULO, REFERENCIA o CODIGO_BARRAS (EAN), sin expandir ni desglosar sus componentes hijos
+    aunque el artículo esté marcado como compuesto/kit/ancheta.
+    Calcula el precio conservador (menor precio en PosTicketDetail del tenant durante POS_DIAS_MAX_DEVOLUCION días
+    o precio de lista base) y retorna un único ítem vendible/devolvible.
     """
     politica = _leer_politica_devoluciones_oracle(request)
     if politica['pos_permite_dev_sin_factura'] != 'S':
@@ -1840,52 +2036,118 @@ def api_articulo_devolucion_libre(request):
     sqlite_alias = router.db_for_read(PosTicketDetail)
 
     articulo_oracle: Optional[Dict[str, Any]] = None
+    unidad_medida_art = 'UND'
     try:
-        query_art = """
-        SELECT * FROM (
-            SELECT
-                art.ID_ARTICULO,
-                art.REFERENCIA,
-                art.NOM_ARTICULO,
-                NVL(art.CODIGO_BARRAS, '') AS CODIGO_BARRAS,
-                NVL(art.VLR_REPOSICION, 0) AS PRECIO,
-                NVL(grav.PORC_GRAVAMEN, 0) AS PORC_GRAVAMEN,
-                NVL(art.IMPOCONSUMO, 0) AS VLR_INC_FIJO_UNIT
-            FROM IN_ARTICULOS art
-            LEFT JOIN IN_GRAVAMENES grav ON art.ID_GRAVAMEN = grav.ID_GRAVAMEN
-            WHERE NVL(art.ACTIVO_INACTIVO, 'A') = 'A'
-              AND (
-                  UPPER(TRIM(art.ID_ARTICULO)) = %s
-                  OR UPPER(TRIM(art.REFERENCIA)) = %s
-                  OR UPPER(TRIM(art.CODIGO_BARRAS)) = %s
-                  OR UPPER(art.NOM_ARTICULO) LIKE %s
-              )
-            ORDER BY
-              CASE
-                WHEN UPPER(TRIM(art.ID_ARTICULO)) = %s THEN 0
-                WHEN UPPER(TRIM(art.CODIGO_BARRAS)) = %s THEN 1
-                WHEN UPPER(TRIM(art.REFERENCIA)) = %s THEN 2
-                ELSE 3
-              END,
-              art.NOM_ARTICULO
-        ) WHERE ROWNUM <= 1
-        """
+        cols_art = _columnas_tabla_pos_oracle('IN_ARTICULOS')
+        tiene_cod_art = 'COD_ARTICULO' in cols_art
+        tiene_ref_alt = 'REFERENCIA_ALTERNA' in cols_art
+
+        sel_cod = (
+            "NVL(TRIM(art.COD_ARTICULO), TRIM(art.REFERENCIA))"
+            if tiene_cod_art else "TRIM(art.REFERENCIA)"
+        )
+
+        conds_art = [
+            "UPPER(TRIM(art.ID_ARTICULO)) = %s",
+            "UPPER(TRIM(art.REFERENCIA)) = %s",
+            "UPPER(TRIM(art.CODIGO_BARRAS)) = %s",
+        ]
         cod_up = codigo.upper()
+        params_where: List[str] = [cod_up, cod_up, cod_up]
+
+        if tiene_cod_art:
+            conds_art.append("UPPER(TRIM(art.COD_ARTICULO)) = %s")
+            params_where.append(cod_up)
+        if tiene_ref_alt:
+            conds_art.append("UPPER(TRIM(art.REFERENCIA_ALTERNA)) = %s")
+            params_where.append(cod_up)
+
+        conds_art.append("UPPER(art.NOM_ARTICULO) LIKE %s")
+        params_where.append(f"%{cod_up}%")
+
+        order_cases = [
+            "WHEN UPPER(TRIM(art.ID_ARTICULO)) = %s THEN 0",
+            "WHEN UPPER(TRIM(art.CODIGO_BARRAS)) = %s THEN 1",
+            "WHEN UPPER(TRIM(art.REFERENCIA)) = %s THEN 2",
+        ]
+        params_order: List[str] = [cod_up, cod_up, cod_up]
+        if tiene_cod_art:
+            order_cases.append("WHEN UPPER(TRIM(art.COD_ARTICULO)) = %s THEN 2")
+            params_order.append(cod_up)
+
+        query_art = (
+            "SELECT * FROM ("
+            "SELECT "
+            "art.ID_ARTICULO, "
+            f"{sel_cod} AS COD_ARTICULO, "
+            "art.REFERENCIA, "
+            "art.NOM_ARTICULO, "
+            "NVL(art.CODIGO_BARRAS, '') AS CODIGO_BARRAS, "
+            "NVL(art.VLR_REPOSICION, 0) AS PRECIO, "
+            "NVL(grav.PORC_GRAVAMEN, 0) AS PORC_GRAVAMEN, "
+            "NVL(art.IMPOCONSUMO, 0) AS VLR_INC_FIJO_UNIT "
+            "FROM IN_ARTICULOS art "
+            "LEFT JOIN IN_GRAVAMENES grav ON art.ID_GRAVAMEN = grav.ID_GRAVAMEN "
+            "WHERE NVL(art.ACTIVO_INACTIVO, 'A') = 'A' "
+            f"AND ({' OR '.join(conds_art)}) "
+            f"ORDER BY CASE {' '.join(order_cases)} ELSE 3 END, art.NOM_ARTICULO"
+            ") WHERE ROWNUM <= 1"
+        )
         with get_oracle_connection().cursor() as cursor:
-            cursor.execute(
-                query_art,
-                [cod_up, cod_up, cod_up, f"%{cod_up}%", cod_up, cod_up, cod_up],
-            )
+            cursor.execute(query_art, params_where + params_order)
             row = cursor.fetchone()
             if row:
+                id_art_found = str(row[0] or '').strip()
+                cod_art_found = str(row[1] or row[2] or row[0] or '').strip()
+                ref_art_found = str(row[2] or cod_art_found).strip()
+                nom_art_found = str(row[3] or '').strip()
+                precio_cab = _r2(Decimal(str(row[5] or 0)))
+
+                # Resolver unidad de medida principal de la cabecera del artículo terminado (sin desglosar hijos)
+                try:
+                    cursor.execute(
+                        "SELECT um.ID_UNIDAD_MEDIDA, um.TIPO_UNIDAD_MEDIDA, um.CONVERSION "
+                        "FROM IN_ARTICULO_UNIDAD_MEDIDAS um "
+                        "WHERE TRIM(um.ID_ARTICULO) = %s "
+                        "ORDER BY CASE WHEN TRIM(um.TIPO_UNIDAD_MEDIDA) = 'J' THEN 0 "
+                        "WHEN NVL(um.CONVERSION, 0) = 1 THEN 1 ELSE 2 END, um.ID_UNIDAD_MEDIDA",
+                        [id_art_found],
+                    )
+                    um_row = cursor.fetchone()
+                    if um_row and um_row[0]:
+                        unidad_medida_art = str(um_row[0]).strip() or 'UND'
+                except Exception:
+                    unidad_medida_art = 'UND'
+
+                # Si el producto terminado es un compuesto/ancheta con VLR_REPOSICION=0 en cabecera,
+                # consolidamos su precio de lista total en un único escalar (sin expandir componentes).
+                if precio_cab <= CERO:
+                    try:
+                        cursor.execute(
+                            "SELECT NVL(SUM(NVL(tci.CANTIDAD, 0) * NVL(artc.VLR_REPOSICION, 0)), 0) "
+                            "FROM IN_TRANSF_COMPONENTE_ITEMS tci "
+                            "JOIN IN_ARTICULOS artc ON TRIM(artc.ID_ARTICULO) = TRIM(tci.ID_ARTICULO_MAT_PRIMA) "
+                            "WHERE TRIM(tci.ID_ARTICULO_TERMINADO) = %s",
+                            [id_art_found],
+                        )
+                        comp_row = cursor.fetchone()
+                        if comp_row and comp_row[0]:
+                            precio_comp = _r2(Decimal(str(comp_row[0] or 0)))
+                            if precio_comp > CERO:
+                                precio_cab = precio_comp
+                    except Exception:
+                        pass
+
                 articulo_oracle = {
-                    'id_articulo': str(row[0] or '').strip(),
-                    'cod_articulo': str(row[1] or row[0] or '').strip(),
-                    'descripcion': str(row[2] or '').strip(),
-                    'codigo_barras': str(row[3] or '').strip(),
-                    'precio_lista_con_impuestos': _r2(Decimal(str(row[4] or 0))),
-                    'porcentaje_iva': _r2(Decimal(str(row[5] or 0))),
-                    'vlr_inc_fijo_unit': _r2(Decimal(str(row[6] or 0))),
+                    'id_articulo': id_art_found,
+                    'cod_articulo': cod_art_found,
+                    'referencia': ref_art_found,
+                    'descripcion': nom_art_found,
+                    'codigo_barras': str(row[4] or '').strip(),
+                    'unidad_medida': unidad_medida_art,
+                    'precio_lista_con_impuestos': precio_cab,
+                    'porcentaje_iva': _r2(Decimal(str(row[6] or 0))),
+                    'vlr_inc_fijo_unit': _r2(Decimal(str(row[7] or 0))),
                 }
     except Exception as exc:
         logger.warning(f"POS: no se pudo consultar IN_ARTICULOS en Oracle para devolución libre ({codigo}): {exc}")
@@ -1897,6 +2159,7 @@ def api_articulo_devolucion_libre(request):
         filtro_art = (
             Q(id_articulo=articulo_oracle['id_articulo'])
             | Q(referencia__iexact=articulo_oracle['cod_articulo'])
+            | Q(referencia__iexact=articulo_oracle['referencia'])
         )
 
     detalles_hist = list(
@@ -1919,8 +2182,10 @@ def api_articulo_devolucion_libre(request):
         articulo_oracle = {
             'id_articulo': str(d0.id_articulo).strip(),
             'cod_articulo': str(d0.referencia or d0.id_articulo).strip(),
+            'referencia': str(d0.referencia or d0.id_articulo).strip(),
             'descripcion': str(d0.nom_articulo).strip(),
             'codigo_barras': '',
+            'unidad_medida': 'UND',
             'precio_lista_con_impuestos': _r2(d0.vlr_unitario),
             'porcentaje_iva': _r2(d0.porc_iva),
             'vlr_inc_fijo_unit': CERO,
@@ -1964,8 +2229,10 @@ def api_articulo_devolucion_libre(request):
         'articulo': {
             'id_articulo': articulo_oracle['id_articulo'],
             'cod_articulo': articulo_oracle['cod_articulo'],
+            'referencia': articulo_oracle['referencia'],
             'descripcion': articulo_oracle['descripcion'],
-            'unidad_medida': 'UND',
+            'nom_articulo': articulo_oracle['descripcion'],
+            'unidad_medida': articulo_oracle.get('unidad_medida') or 'UND',
             'porcentaje_iva': float(p_iva),
             'precio_unitario_neto': float(calc_unit['base_neta']),
             'vlr_iva_unitario': float(calc_unit['iva']),
@@ -1974,6 +2241,8 @@ def api_articulo_devolucion_libre(request):
             'precio_lista_con_impuestos': float(articulo_oracle['precio_lista_con_impuestos']),
             'fuente_precio': fuente_precio,
             'ventas_evaluadas': len(detalles_hist),
+            'es_compuesto': False,
+            'componentes': [],
         },
     })
 
