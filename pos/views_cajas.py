@@ -53,42 +53,64 @@ def _esquema_ts_cajas_extra() -> Dict[str, bool]:
     }
 
 
+def _sql_join_vendedor_persona(cols_ven: Set[str]) -> Tuple[str, str]:
+    """
+    Construye el fragmento LEFT JOIN hacia SG_PERSONAS (alias per) y la expresión SQL del nombre
+    del vendedor para CT_VENDEDORES (alias ven), verificando USER_TAB_COLUMNS.
+    Retorna (join_per_sql, sel_nom_sql).
+    """
+    cols_per = _columnas_tabla_oracle('SG_PERSONAS')
+    col_nom_per = next(
+        (c for c in ('NOM_PERSONA', 'NOMBRE', 'RAZON_SOCIAL') if c in cols_per),
+        'NOM_PERSONA' if not cols_per else None,
+    )
+    col_nom_ven = next(
+        (c for c in ('NOM_VENDEDOR', 'VENDEDOR_NOMBRE', 'NOMBRE', 'DESCRIPCION') if c in cols_ven),
+        None,
+    )
+
+    join_per = ""
+    if col_nom_per and ('ID_PERSONA' in cols_per or not cols_per):
+        if 'ID_PERSONA' in cols_ven:
+            join_per = "LEFT JOIN SG_PERSONAS per ON TRIM(per.ID_PERSONA) = TRIM(ven.ID_PERSONA) "
+        else:
+            join_per = "LEFT JOIN SG_PERSONAS per ON TRIM(per.ID_PERSONA) = TRIM(ven.ID_VENDEDOR) "
+
+    if join_per and col_nom_per:
+        if col_nom_ven:
+            sel_nom = f"TRIM(NVL(per.{col_nom_per}, ven.{col_nom_ven}))"
+        else:
+            sel_nom = f"TRIM(per.{col_nom_per})"
+    elif col_nom_ven:
+        sel_nom = f"TRIM(ven.{col_nom_ven})"
+    else:
+        sel_nom = "NULL"
+
+    return join_per, sel_nom
+
+
 def _vendedores_activos_oracle() -> List[Dict[str, str]]:
     """
-    Retorna la lista de vendedores activos desde CT_VENDEDORES (alias ven), verificando dinámicamente
-    las columnas de nombre/estado en USER_TAB_COLUMNS (y cruzando con CO_TERCEROS alias ter si aplica).
+    Retorna la lista de vendedores activos desde CT_VENDEDORES (alias ven) cruzando con SG_PERSONAS (alias per)
+    para obtener NOM_PERSONA.
     Cada elemento contiene {'id_vendedor', 'cod_vendedor', 'nom_vendedor', 'label'}.
     """
     cols_ven = _columnas_tabla_oracle('CT_VENDEDORES')
     if not cols_ven:
         return []
 
-    col_nom = next(
-        (c for c in ('NOM_VENDEDOR', 'VENDEDOR_NOMBRE', 'NOMBRE', 'DESCRIPCION') if c in cols_ven),
-        None,
-    )
     col_est = next(
         (c for c in ('ESTADO', 'ACTIVO_INACTIVO', 'VENDEDOR_ESTADO') if c in cols_ven),
         None,
     )
-    join_ter = ''
-    if 'ID_TERCERO' in cols_ven:
-        join_ter = "LEFT JOIN CO_TERCEROS ter ON ter.ID_TERCERO = ven.ID_TERCERO "
-        if col_nom:
-            sel_nom = f"NVL(ven.{col_nom}, NVL(ter.NOM_TERCERO, ven.COD_VENDEDOR))"
-        else:
-            sel_nom = "NVL(ter.NOM_TERCERO, ven.COD_VENDEDOR)"
-    elif col_nom:
-        sel_nom = f"ven.{col_nom}"
-    else:
-        sel_nom = "ven.COD_VENDEDOR"
+    join_per, sel_nom = _sql_join_vendedor_persona(cols_ven)
 
     where_est = f"WHERE NVL(TRIM(ven.{col_est}), 'A') = 'A' " if col_est else ""
     sql = (
         f"SELECT ven.ID_VENDEDOR, ven.COD_VENDEDOR, {sel_nom} AS NOM_VENDEDOR "
-        f"FROM CT_VENDEDORES ven {join_ter}"
+        f"FROM CT_VENDEDORES ven {join_per}"
         f"{where_est}"
-        f"ORDER BY ven.COD_VENDEDOR, {sel_nom}"
+        f"ORDER BY ven.COD_VENDEDOR"
     )
     try:
         with get_oracle_connection().cursor() as cursor:
@@ -97,17 +119,20 @@ def _vendedores_activos_oracle() -> List[Dict[str, str]]:
             for r in cursor.fetchall():
                 id_v = _txt(r[0])
                 cod_v = _txt(r[1]) or id_v
-                nom_v = _txt(r[2]) or cod_v
-                etiqueta = f"{cod_v}-{nom_v}"
+                nom_p = _txt(r[2])
+                if nom_p and nom_p.upper() != cod_v.upper():
+                    etiqueta = f"{cod_v}-{nom_p}"
+                else:
+                    etiqueta = f"{cod_v}"
                 vendedores.append({
                     'id_vendedor': id_v,
                     'cod_vendedor': cod_v,
-                    'nom_vendedor': nom_v,
+                    'nom_vendedor': nom_p,
                     'label': etiqueta,
                 })
             return vendedores
     except Exception:
-        logger.exception("No fue posible leer CT_VENDEDORES")
+        logger.exception("No fue posible leer CT_VENDEDORES / SG_PERSONAS")
         return []
 
 
@@ -174,8 +199,8 @@ def _guardar_campos_extra_caja(
 
 def _listar_meta_extra_cajas() -> Dict[str, Dict[str, str]]:
     """
-    Consulta todas las cajas de TS_CAJAS (alias caj) haciendo LEFT JOIN contra IN_BODEGAS (alias bod_av)
-    y CT_VENDEDORES (alias ven) condicionado a USER_TAB_COLUMNS.
+    Consulta todas las cajas de TS_CAJAS (alias caj) haciendo LEFT JOIN contra IN_BODEGAS (alias bod_av),
+    CT_VENDEDORES (alias ven) y SG_PERSONAS (alias per) condicionado a USER_TAB_COLUMNS.
     Retorna {id_caja: {'id_bodega_averias', 'nombre_bodega_averias', 'id_vendedor', 'cod_vendedor', 'nombre_vendedor'}}
     con valores limpios sin pre-concatenar IDs duplicados.
     """
@@ -184,10 +209,6 @@ def _listar_meta_extra_cajas() -> Dict[str, Dict[str, str]]:
         return {}
 
     cols_ven = _columnas_tabla_oracle('CT_VENDEDORES') if esq['tiene_vendedor'] else set()
-    col_nom_ven = next(
-        (c for c in ('NOM_VENDEDOR', 'VENDEDOR_NOMBRE', 'NOMBRE', 'DESCRIPCION') if c in cols_ven),
-        None,
-    )
 
     sel_bod_av = "caj.ID_BODEGA_AVERIAS" if esq['tiene_bodega_averias'] else "NULL"
     sel_nom_bod_av = "bod_av.NOM_BODEGA" if esq['tiene_bodega_averias'] else "NULL"
@@ -204,14 +225,9 @@ def _listar_meta_extra_cajas() -> Dict[str, Dict[str, str]]:
         join_ven = "LEFT JOIN CT_VENDEDORES ven ON TRIM(ven.ID_VENDEDOR) = TRIM(caj.ID_VENDEDOR) "
         if 'COD_VENDEDOR' in cols_ven:
             sel_cod_ven = "ven.COD_VENDEDOR"
-        if 'ID_TERCERO' in cols_ven:
-            join_ven += "LEFT JOIN CO_TERCEROS ter ON ter.ID_TERCERO = ven.ID_TERCERO "
-            if col_nom_ven:
-                sel_nom_ven = f"NVL(ven.{col_nom_ven}, ter.NOM_TERCERO)"
-            else:
-                sel_nom_ven = "ter.NOM_TERCERO"
-        elif col_nom_ven:
-            sel_nom_ven = f"ven.{col_nom_ven}"
+        join_per, sel_nom_ven = _sql_join_vendedor_persona(cols_ven)
+        if join_per:
+            join_ven += join_per
 
     sql = (
         f"SELECT caj.ID_CAJA, {sel_bod_av}, {sel_nom_bod_av}, {sel_ven}, {sel_cod_ven}, {sel_nom_ven} "
