@@ -48,6 +48,50 @@
         border-radius: 0.5rem;
     }
 
+    /* Ocultar flechas (spinners) en inputs numéricos de captura de cantidad */
+    input[type="number"].no-spinners {
+        -moz-appearance: textfield;
+        appearance: textfield;
+    }
+    input[type="number"].no-spinners::-webkit-inner-spin-button,
+    input[type="number"].no-spinners::-webkit-outer-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+
+    /* Estilos base de Tirilla Térmica 80mm (Pantalla + Impresora) */
+    #thermal-receipt-area, #thermal-nc-print-area {
+        font-family: 'Courier New', Courier, monospace;
+        font-size: 13.5px;
+        line-height: 1.35;
+        font-weight: 600;
+        color: #000000 !important;
+    }
+    #thermal-receipt-area *, #thermal-nc-print-area * {
+        color: #000000 !important;
+    }
+    .thermal-header-title {
+        font-size: 16px !important;
+        font-weight: 800 !important;
+        letter-spacing: 0.02em;
+    }
+    .thermal-subtitle {
+        font-size: 14px !important;
+        font-weight: 700 !important;
+    }
+    .thermal-item-row {
+        font-size: 13.5px !important;
+        font-weight: 600 !important;
+    }
+    .thermal-subtotal-row {
+        font-size: 14.5px !important;
+        font-weight: 700 !important;
+    }
+    .thermal-total-row {
+        font-size: 19px !important;
+        font-weight: 900 !important;
+    }
+
     /* Estilos de Impresión Térmica 80mm */
     @media print {
         body * {
@@ -56,23 +100,26 @@
         #thermal-receipt-area, #thermal-receipt-area *,
         #thermal-nc-print-area, #thermal-nc-print-area * {
             visibility: visible;
+            color: #000000 !important;
         }
         #thermal-receipt-area, #thermal-nc-print-area {
             position: absolute;
             left: 0;
             top: 0;
             width: 80mm;
-            padding: 5mm;
+            padding: 4mm;
             font-family: 'Courier New', Courier, monospace;
-            font-size: 11px;
-            color: #000;
-            background: #fff;
+            font-size: 13.5px !important;
+            font-weight: 600 !important;
+            color: #000000 !important;
+            background: #ffffff !important;
+            border: none !important;
         }
         .thermal-page-break {
             page-break-before: always;
             break-before: page;
             margin-top: 8mm;
-            border-top: 2px dashed #000;
+            border-top: 2px dashed #000000 !important;
             padding-top: 5mm;
         }
     }
@@ -1098,32 +1145,31 @@
                     </div>
 
                     <!-- Vista previa Recibo Térmico (Imprenta 80mm) -->
-                    <div id="thermal-receipt-area" class="border-2 border-dashed border-gray-400 p-4 bg-gray-50 rounded font-mono text-xs text-gray-900 space-y-1">
-                        <div class="text-center font-bold border-b pb-2 mb-2">
-                            <p class="text-base uppercase">NORTH COMERCIAL S.A.S.</p>
-                            <p>NIT: 890.501.170-1</p>
-                            <p class="text-[10px]">RECIBO DE VENTA POS (OFFLINE)</p>
+                    <div id="thermal-receipt-area" class="border-2 border-dashed border-gray-500 p-4 bg-white rounded font-mono text-[13.5px] font-semibold text-black space-y-1.5">
+                        <div class="text-center font-bold border-b-2 border-black pb-2 mb-2">
+                            <p class="thermal-header-title uppercase">{{ request.session.nom_empresa|default:'NORTH COMERCIAL S.A.S.' }}</p>
+                            <p class="thermal-subtitle">RECIBO DE VENTA POS</p>
                         </div>
                         <template x-if="lastIssuedTicket">
-                            <div>
-                                <p>Ticket: <span class="font-bold" x-text="lastIssuedTicket.ticket_id"></span></p>
-                                <p>Fecha: <span x-text="lastIssuedTicket.fch_ticket"></span></p>
-                                <p>Cliente: <span x-text="lastIssuedTicket.nom_tercero"></span></p>
-                                <p class="border-b my-1.5"></p>
+                            <div class="space-y-1">
+                                <p class="text-[13.5px]">Ticket: <span class="font-black text-[15px]" x-text="lastIssuedTicket.ticket_id"></span></p>
+                                <p class="text-[13.5px]">Fecha: <span class="font-bold" x-text="lastIssuedTicket.fch_ticket"></span></p>
+                                <p class="text-[13.5px]">Cliente: <span class="font-bold" x-text="lastIssuedTicket.nom_tercero"></span></p>
+                                <p class="border-b border-black my-1.5"></p>
                                 <div class="space-y-1">
                                     <template x-for="(it, ix) in lastIssuedTicket.items" :key="ix">
-                                        <div class="flex justify-between text-[11px]">
-                                            <span x-text="fmtQty(it.cantidad) + 'x ' + it.nom_articulo"></span>
-                                            <span x-text="formatCOP(it.neto_linea != null ? it.neto_linea : it.tot_linea)"></span>
+                                        <div class="thermal-item-row flex justify-between gap-2">
+                                            <span class="font-bold" x-text="fmtQty(it.cantidad) + 'x ' + it.nom_articulo"></span>
+                                            <span class="font-bold shrink-0" x-text="formatCOP(it.neto_linea != null ? it.neto_linea : it.tot_linea)"></span>
                                         </div>
                                     </template>
                                 </div>
-                                <p class="border-b my-1.5"></p>
-                                <div class="flex justify-between font-black text-sm">
+                                <p class="border-b-2 border-black my-1.5"></p>
+                                <div class="thermal-total-row flex justify-between items-baseline pt-0.5">
                                     <span>TOTAL COP:</span>
                                     <span x-text="formatCOP(lastIssuedTicket.tot_ticket)"></span>
                                 </div>
-                                <div class="text-[10px] text-gray-600 mt-1">
+                                <div class="thermal-subtotal-row space-y-0.5 mt-1.5 pt-1 border-t border-dashed border-black">
                                     <p x-show="lastIssuedTicket.pago_efectivo > 0">Efectivo: <span x-text="formatCOP(lastIssuedTicket.pago_efectivo)"></span></p>
                                     <p x-show="lastIssuedTicket.pago_tarjeta > 0">Tarjeta: <span x-text="formatCOP(lastIssuedTicket.pago_tarjeta)"></span></p>
                                     <p x-show="lastIssuedTicket.pago_transferencia > 0">Transferencia: <span x-text="formatCOP(lastIssuedTicket.pago_transferencia)"></span></p>
@@ -1185,8 +1231,8 @@
     </div>
 
     <!-- MODAL 7: DEVOLUCIÓN / NOTA CRÉDITO POS (SPEC-016 v2.0) -->
-    <div x-show="showDevolucionModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-70 p-4" style="display: none;">
-        <div class="w-[96vw] max-w-5xl max-h-[92vh] flex flex-col bg-white rounded-xl shadow-2xl border-4 border-rose-700 overflow-hidden">
+    <div x-show="showDevolucionModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-70 p-3" style="display: none;">
+        <div class="w-[98vw] max-w-6xl max-h-[94vh] flex flex-col bg-white rounded-xl shadow-2xl border-4 border-rose-700 overflow-hidden relative">
             <!-- Cabecera -->
             <div class="bg-rose-50 px-4 py-3 flex items-center justify-between border-b border-rose-200 shrink-0">
                 <div>
@@ -1206,41 +1252,43 @@
                     <div class="flex gap-2">
                         <button type="button" @click="cambiarModoDevolucion(false)"
                                 :class="!devSinFactura ? 'bg-rose-700 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
-                                class="px-3.5 py-1.5 rounded-lg font-black text-xs uppercase">
-                            🧾 Pestaña A — Con Tiquete / Cliente
+                                class="px-3.5 py-1.5 rounded-lg font-black text-xs md:text-sm uppercase">
+                            🧾 Pestaña A — Con Tiquete / Cliente <span class="pos-fkey ml-1 text-[11px] opacity-80">[F4]</span>
                         </button>
                         <button type="button" x-show="politicaDevoluciones.pos_permite_dev_sin_factura === 'S'"
                                 @click="cambiarModoDevolucion(true)"
                                 :class="devSinFactura ? 'bg-amber-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
-                                class="px-3.5 py-1.5 rounded-lg font-black text-xs uppercase">
-                            🏷️ Pestaña B — Sin Tiquete (Almacén de Cadena)
+                                class="px-3.5 py-1.5 rounded-lg font-black text-xs md:text-sm uppercase">
+                            🏷️ Pestaña B — Sin Tiquete (Almacén de Cadena) <span class="pos-fkey ml-1 text-[11px] opacity-80">[F4]</span>
                         </button>
                     </div>
-                    <span class="text-xs font-bold text-gray-500">
-                        Plazo máx: <span class="font-black text-gray-800" x-text="politicaDevoluciones.pos_dias_max_devolucion"></span> días ·
-                        Tope efectivo: <span class="font-black text-gray-800" x-text="formatCOP(politicaDevoluciones.pos_tope_dev_efectivo)"></span>
+                    <span class="text-xs md:text-sm font-bold text-gray-600">
+                        Plazo máx: <span class="font-black text-gray-900" x-text="politicaDevoluciones.pos_dias_max_devolucion"></span> días ·
+                        Tope efectivo: <span class="font-black text-gray-900 font-mono" x-text="formatCOP(politicaDevoluciones.pos_tope_dev_efectivo)"></span>
                     </span>
                 </div>
 
                 <!-- PESTAÑA A: BÚSQUEDA DE TIQUETE O CLIENTE -->
-                <div x-show="!devSinFactura" class="bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2">
-                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                <div x-show="!devSinFactura" class="bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2.5">
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
                         <div class="md:col-span-5">
-                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">N.º de Tiquete (Ej: CJ01-10):</label>
-                            <input type="text" x-model="devTicketQuery" @keydown.enter.prevent="buscarTicketDevolucion()"
+                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">N.º de Tiquete (Ej: CJ01-10) <span class="pos-fkey text-rose-700">[F2]</span>:</label>
+                            <input type="text" x-model="devTicketQuery" x-ref="devTicketInput"
+                                   @keydown.enter.prevent="buscarTicketDevolucion()"
                                    placeholder="Escanee o digite el número de tiquete..."
-                                   class="w-full text-sm font-mono font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none">
+                                   class="w-full text-sm md:text-base font-mono font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none">
                         </div>
                         <div class="md:col-span-5">
-                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">O Buscar por Cédula / NIT Cliente:</label>
-                            <input type="text" x-model="devClienteQuery" @keydown.enter.prevent="buscarTicketsClienteDevolucion()"
-                                   placeholder="Cédula o nombre del cliente..."
-                                   class="w-full text-sm font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none">
+                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">O Buscar por NIT / Cód. Cliente / Nombre:</label>
+                            <input type="text" x-model="devClienteQuery" x-ref="devClienteInput"
+                                   @keydown.enter.prevent="buscarTicketsClienteDevolucion()"
+                                   placeholder="NIT / Cód. Cliente / Nombre..."
+                                   class="w-full text-sm md:text-base font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none">
                         </div>
                         <div class="md:col-span-2 flex gap-1">
                             <button type="button" @click="devTicketQuery.trim() ? buscarTicketDevolucion() : buscarTicketsClienteDevolucion()"
                                     :disabled="devBuscando"
-                                    class="w-full bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-black py-2 px-3 rounded text-xs uppercase">
+                                    class="w-full bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-black py-2.5 px-3 rounded text-xs md:text-sm uppercase">
                                 <span x-text="devBuscando ? '...' : '🔍 Buscar'"></span>
                             </button>
                         </div>
@@ -1248,16 +1296,20 @@
 
                     <!-- Lista de tiquetes recientes del cliente -->
                     <template x-if="devClienteTickets.length > 0">
-                        <div class="border border-gray-300 rounded bg-white max-h-40 overflow-y-auto divide-y">
-                            <template x-for="tk in devClienteTickets" :key="tk.ticket_id">
-                                <button type="button" @click="seleccionarTicketDeLista(tk.ticket_id)"
-                                        class="w-full text-left px-3 py-1.5 hover:bg-rose-50 flex items-center justify-between text-xs">
+                        <div class="border-2 border-rose-300 rounded-lg bg-white max-h-48 overflow-y-auto divide-y">
+                            <template x-for="(tk, tIdx) in devClienteTickets" :key="tk.ticket_id">
+                                <button type="button"
+                                        :data-nc-ticket-idx="tIdx"
+                                        @click="ncSelectedIndex = tIdx; seleccionarTicketDeLista(tk.ticket_id)"
+                                        :class="ncSelectedIndex === tIdx ? 'bg-rose-100 ring-2 ring-inset ring-rose-600' : 'hover:bg-rose-50'"
+                                        class="w-full text-left px-3 py-2 flex items-center justify-between text-sm md:text-base transition-colors">
                                     <span>
                                         <span class="font-mono font-black text-rose-800" x-text="tk.ticket_id"></span> ·
-                                        <span class="text-gray-600" x-text="tk.fch_ticket"></span> ·
-                                        <span class="font-semibold" x-text="tk.nom_tercero"></span>
+                                        <span class="text-gray-600 text-xs md:text-sm font-mono" x-text="tk.fch_ticket"></span> ·
+                                        <span class="font-mono font-bold text-gray-900" x-text="(tk.cod_tercero || tk.nit || tk.id_tercero || '')"></span>
+                                        <span class="font-semibold text-gray-800" x-text="' - ' + (tk.nombre_cliente || tk.nom_tercero || '')"></span>
                                     </span>
-                                    <span class="font-mono font-black text-gray-900" x-text="formatCOP(tk.tot_ticket)"></span>
+                                    <span class="text-base md:text-lg font-mono font-black text-gray-900" x-text="formatCOP(tk.tot_ticket)"></span>
                                 </button>
                             </template>
                         </div>
@@ -1265,78 +1317,96 @@
 
                     <!-- Resumen del tiquete cargado -->
                     <template x-if="devTicketActual">
-                        <div class="bg-white border border-rose-200 rounded p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="bg-white border-2 border-rose-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-sm md:text-base">
                             <div>
-                                <span class="font-black text-rose-900">Tiquete: <span class="font-mono" x-text="devTicketActual.ticket_id"></span></span> ·
-                                <span class="text-gray-600" x-text="devTicketActual.fch_ticket"></span> ·
-                                <span class="font-bold text-gray-800" x-text="devTicketActual.id_tercero + ' - ' + devTicketActual.nom_tercero"></span>
+                                <span class="font-black text-rose-900">Tiquete: <span class="font-mono text-base md:text-lg" x-text="devTicketActual.ticket_id"></span></span> ·
+                                <span class="text-gray-600 font-mono text-xs md:text-sm" x-text="devTicketActual.fch_ticket"></span> ·
+                                <span class="font-bold text-gray-900"
+                                      x-text="(devTicketActual.cod_tercero || devTicketActual.nit || devTicketActual.id_tercero || '') + ' - ' + (devTicketActual.nombre_cliente || devTicketActual.nom_tercero || '')"></span>
                             </div>
                             <div class="font-bold text-gray-700">
-                                Total Factura: <span class="font-black text-gray-900" x-text="formatCOP(devTicketActual.tot_ticket)"></span>
+                                Total Factura: <span class="text-base md:text-lg font-mono font-black text-gray-900" x-text="formatCOP(devTicketActual.tot_ticket)"></span>
                             </div>
                         </div>
                     </template>
                 </div>
 
                 <!-- PESTAÑA B: DEVOLUCIÓN SIN TIQUETE (ALMACÉN DE CADENA) -->
-                <div x-show="devSinFactura" class="bg-amber-50 border border-amber-300 rounded-lg p-3 space-y-2">
-                    <div class="flex items-center justify-between text-xs font-bold text-amber-900">
+                <div x-show="devSinFactura" class="bg-amber-50 border border-amber-300 rounded-lg p-3 space-y-2.5">
+                    <div class="flex items-center justify-between text-xs md:text-sm font-bold text-amber-900">
                         <span>⚠️ Modalidad Sin Tiquete: valora al menor precio histórico vendido y liquida obligatoriamente mediante Bono de Compra.</span>
                     </div>
-                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
                         <div class="md:col-span-8">
-                            <label class="block text-xs font-extrabold text-amber-950 uppercase mb-1">Escanear / Buscar Producto (EAN, Referencia o Código):</label>
-                            <input type="text" x-model="devArticuloLibreQuery" @keydown.enter.prevent="buscarArticuloLibreDevolucion()"
+                            <label class="block text-xs font-extrabold text-amber-950 uppercase mb-1">Escanear / Buscar Producto Terminado (EAN, Referencia o Código) <span class="pos-fkey text-amber-800">[F2]</span>:</label>
+                            <input type="text" x-model="devArticuloLibreQuery" x-ref="devArticuloLibreInput"
+                                   @keydown.enter.prevent="buscarArticuloLibreDevolucion()"
                                    placeholder="Digite código de barras, referencia o nombre y presione Enter..."
-                                   class="w-full text-sm font-bold p-2 border-2 border-amber-400 rounded focus:border-amber-700 focus:outline-none bg-white">
+                                   class="w-full text-sm md:text-base font-bold p-2 border-2 border-amber-400 rounded focus:border-amber-700 focus:outline-none bg-white">
                         </div>
                         <div class="md:col-span-4">
                             <button type="button" @click="buscarArticuloLibreDevolucion()" :disabled="devBuscando"
-                                    class="w-full bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-black py-2 px-3 rounded text-xs uppercase">
+                                    class="w-full bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-black py-2.5 px-3 rounded text-xs md:text-sm uppercase">
                                 <span x-text="devBuscando ? 'Consultando...' : '+ Agregar Artículo a Devolver'"></span>
                             </button>
                         </div>
                     </div>
                 </div>
 
-                <p x-show="devError" style="display:none" class="bg-red-50 border-l-4 border-red-600 text-red-800 text-xs font-bold p-2.5 rounded" x-text="devError"></p>
+                <p x-show="devError" style="display:none" class="bg-red-50 border-l-4 border-red-600 text-red-800 text-sm font-bold p-2.5 rounded" x-text="devError"></p>
 
                 <!-- TABLA DE ÍTEMS A DEVOLVER -->
-                <div x-show="devItems.length > 0" class="border border-gray-200 rounded-lg overflow-hidden">
-                    <div class="overflow-x-auto max-h-64">
-                        <table class="w-full text-xs">
-                            <thead class="bg-gray-200 text-gray-800 uppercase">
+                <div x-show="devItems.length > 0" class="border border-gray-300 rounded-lg overflow-hidden">
+                    <div class="overflow-x-auto max-h-72">
+                        <table class="w-full text-sm">
+                            <thead class="bg-gray-200 text-gray-900 uppercase text-xs md:text-sm font-extrabold">
                                 <tr>
-                                    <th class="py-2 px-2.5 text-left">Código</th>
-                                    <th class="py-2 px-2.5 text-left">Artículo</th>
-                                    <th class="py-2 px-2.5 text-right" x-show="!devSinFactura">Facturada</th>
-                                    <th class="py-2 px-2.5 text-right" x-show="!devSinFactura">Ya Devuelta</th>
-                                    <th class="py-2 px-2.5 text-right" x-show="!devSinFactura">Disponible</th>
-                                    <th class="py-2 px-2.5 text-right">Cant. a Devolver</th>
-                                    <th class="py-2 px-2.5 text-right">Precio Neto</th>
-                                    <th class="py-2 px-2.5 text-right">IVA %</th>
-                                    <th class="py-2 px-2.5 text-right">Total Línea</th>
+                                    <th class="py-2.5 px-2.5 text-left font-extrabold">Código</th>
+                                    <th class="py-2.5 px-2.5 text-left font-extrabold">Artículo</th>
+                                    <th class="py-2.5 px-2.5 text-right font-extrabold" x-show="!devSinFactura">Facturada</th>
+                                    <th class="py-2.5 px-2.5 text-right font-extrabold" x-show="!devSinFactura">Ya Devuelta</th>
+                                    <th class="py-2.5 px-2.5 text-right font-extrabold" x-show="!devSinFactura">Disponible</th>
+                                    <th class="py-2.5 px-2.5 text-right font-extrabold">Cant. a Devolver</th>
+                                    <th class="py-2.5 px-2.5 text-right font-extrabold">Precio Neto</th>
+                                    <th class="py-2.5 px-2.5 text-right font-extrabold">IVA %</th>
+                                    <th class="py-2.5 px-2.5 text-right font-extrabold">Total Línea</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-200">
                                 <template x-for="(it, idx) in devItems" :key="idx">
-                                    <tr :class="Number(it.cantidad_a_devolver || 0) > 0 ? 'bg-rose-50/70 font-semibold' : 'bg-white'">
-                                        <td class="py-1.5 px-2.5 font-mono" x-text="it.cod_articulo || it.id_articulo"></td>
-                                        <td class="py-1.5 px-2.5" x-text="it.descripcion"></td>
-                                        <td class="py-1.5 px-2.5 text-right font-mono" x-show="!devSinFactura" x-text="fmtQty(it.cantidad_facturada)"></td>
-                                        <td class="py-1.5 px-2.5 text-right font-mono text-gray-500" x-show="!devSinFactura" x-text="fmtQty(it.cantidad_ya_devuelta)"></td>
-                                        <td class="py-1.5 px-2.5 text-right font-mono font-bold text-blue-800" x-show="!devSinFactura" x-text="fmtQty(it.cantidad_disponible)"></td>
-                                        <td class="py-1.5 px-2.5 text-right">
-                                            <input type="number" step="0.001" min="0"
-                                                   :max="devSinFactura ? 9999 : it.cantidad_disponible"
-                                                   :disabled="!devSinFactura && Number(it.cantidad_disponible || 0) <= 0"
-                                                   x-model.number="it.cantidad_a_devolver"
-                                                   @input="normalizarCantidadDevolucion(idx)"
-                                                   class="w-24 text-right font-mono font-black text-sm p-1 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none">
+                                    <tr :data-nc-item-idx="idx"
+                                        @click="ncSelectedIndex = idx"
+                                        @dblclick="abrirModalCantidadNC(idx)"
+                                        :class="[
+                                            ncSelectedIndex === idx ? 'ring-2 ring-inset ring-rose-600 bg-rose-100/90' : (Number(it.cantidad_a_devolver || 0) > 0 ? 'bg-rose-50/70' : 'bg-white'),
+                                            'cursor-pointer transition-colors'
+                                        ]">
+                                        <td class="py-2 px-2.5 font-mono text-sm md:text-base font-bold text-gray-900" x-text="it.cod_articulo || it.id_articulo"></td>
+                                        <td class="py-2 px-2.5 text-sm md:text-base font-semibold text-gray-900" x-text="it.descripcion"></td>
+                                        <td class="py-2 px-2.5 text-right text-base md:text-lg font-mono font-semibold text-gray-800" x-show="!devSinFactura" x-text="fmtQty(it.cantidad_facturada)"></td>
+                                        <td class="py-2 px-2.5 text-right text-base md:text-lg font-mono font-semibold text-gray-500" x-show="!devSinFactura" x-text="fmtQty(it.cantidad_ya_devuelta)"></td>
+                                        <td class="py-2 px-2.5 text-right text-base md:text-lg font-mono font-bold text-blue-800" x-show="!devSinFactura" x-text="fmtQty(it.cantidad_disponible)"></td>
+                                        <td class="py-2 px-2.5 text-right">
+                                            <div class="inline-flex items-center justify-end gap-1">
+                                                <input type="number" step="0.001" min="0"
+                                                       :max="devSinFactura ? 9999 : it.cantidad_disponible"
+                                                       :disabled="!devSinFactura && Number(it.cantidad_disponible || 0) <= 0"
+                                                       x-model.number="it.cantidad_a_devolver"
+                                                       @focus="ncSelectedIndex = idx; $el.select()"
+                                                       @input="normalizarCantidadDevolucion(idx)"
+                                                       class="no-spinners w-24 text-right font-mono font-black text-base md:text-lg p-1.5 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none">
+                                                <button type="button"
+                                                        @click.stop="abrirModalCantidadNC(idx)"
+                                                        :disabled="!devSinFactura && Number(it.cantidad_disponible || 0) <= 0"
+                                                        title="Capturar cantidad (Enter)"
+                                                        class="px-2 py-1.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-900 font-mono font-bold text-xs disabled:opacity-40">
+                                                    ✎
+                                                </button>
+                                            </div>
                                         </td>
-                                        <td class="py-1.5 px-2.5 text-right font-mono" x-text="formatCOP(it.precio_unitario_neto)"></td>
-                                        <td class="py-1.5 px-2.5 text-right font-mono" x-text="Number(it.porcentaje_iva || 0) + '%'"></td>
-                                        <td class="py-1.5 px-2.5 text-right font-mono font-black text-rose-900" x-text="formatCOP(calcularTotalLineaDev(it))"></td>
+                                        <td class="py-2 px-2.5 text-right text-base md:text-lg font-mono font-semibold text-gray-900" x-text="formatCOP(it.precio_unitario_neto)"></td>
+                                        <td class="py-2 px-2.5 text-right text-sm md:text-base font-mono font-semibold text-gray-700" x-text="Number(it.porcentaje_iva || 0) + '%'"></td>
+                                        <td class="py-2 px-2.5 text-right text-base md:text-lg font-mono font-black text-rose-900" x-text="formatCOP(calcularTotalLineaDev(it))"></td>
                                     </tr>
                                 </template>
                             </tbody>
@@ -1349,7 +1419,8 @@
                     <div class="space-y-2.5">
                         <div>
                             <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">Causal de Devolución (Determina Bodega Destino):</label>
-                            <select x-model="devCausal" class="w-full text-sm font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none bg-white">
+                            <select x-model="devCausal" x-ref="devCausalSelect"
+                                    class="w-full text-sm md:text-base font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none bg-white">
                                 <option value="CAMBIO_CLIENTE">CAMBIO_CLIENTE — Cambio de referencia / arrepentimiento (Bodega Venta)</option>
                                 <option value="ERROR_COBRO">ERROR_COBRO — Error de digitación / doble escaneo (Bodega Venta)</option>
                                 <option value="DEFECTO_FABRICA">DEFECTO_FABRICA — Producto defectuoso / garantía (Bodega Averías)</option>
@@ -1360,14 +1431,17 @@
                             <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">
                                 Observación Justificativa (Obligatorio, mín. 10 caracteres):
                             </label>
-                            <textarea x-model="devObservacion" rows="2" placeholder="Describa el motivo detallado de la devolución..."
-                                      class="w-full text-sm p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none"></textarea>
+                            <textarea x-model="devObservacion" x-ref="devObservacionInput" rows="2"
+                                      placeholder="Describa el motivo detallado de la devolución..."
+                                      class="w-full text-sm md:text-base p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none"></textarea>
                         </div>
                     </div>
 
                     <div class="space-y-2.5">
                         <div>
-                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">Modo de Liquidación Financiera:</label>
+                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">
+                                Modo de Liquidación Financiera <span class="pos-fkey text-rose-700">[F8]</span>:
+                            </label>
                             <div class="grid grid-cols-2 gap-2">
                                 <label class="flex items-center gap-2 p-2.5 rounded border-2 cursor-pointer"
                                        :class="[
@@ -1376,8 +1450,8 @@
                                        ]">
                                     <input type="radio" value="EFECTIVO" x-model="devModoLiquidacion" :disabled="!puedeLiquidarEfectivo">
                                     <div>
-                                        <p class="text-xs font-black text-gray-900">💵 EFECTIVO EN GAVETA</p>
-                                        <p class="text-[10px] text-gray-500" x-text="'Máx ' + formatCOP(politicaDevoluciones.pos_tope_dev_efectivo)"></p>
+                                        <p class="text-xs md:text-sm font-black text-gray-900">💵 EFECTIVO EN GAVETA</p>
+                                        <p class="text-[11px] text-gray-500 font-mono" x-text="'Máx ' + formatCOP(politicaDevoluciones.pos_tope_dev_efectivo)"></p>
                                     </div>
                                 </label>
                                 <label class="flex items-center gap-2 p-2.5 rounded border-2 cursor-pointer"
@@ -1387,8 +1461,8 @@
                                        ]">
                                     <input type="radio" value="BONO" x-model="devModoLiquidacion" :disabled="!puedeLiquidarBono">
                                     <div>
-                                        <p class="text-xs font-black text-gray-900">🎟️ BONO DE COMPRA</p>
-                                        <p class="text-[10px] text-gray-500" x-text="'Vigencia ' + politicaDevoluciones.pos_dias_vigencia_bono + ' días'"></p>
+                                        <p class="text-xs md:text-sm font-black text-gray-900">🎟️ BONO DE COMPRA</p>
+                                        <p class="text-[11px] text-gray-500" x-text="'Vigencia ' + politicaDevoluciones.pos_dias_vigencia_bono + ' días'"></p>
                                     </div>
                                 </label>
                             </div>
@@ -1398,26 +1472,47 @@
                             <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">
                                 Cédula / NIT del Cliente <span x-show="devSinFactura" class="text-red-600">(Obligatorio sin factura)</span>:
                             </label>
-                            <input type="text" x-model="devIdTerceroCliente" placeholder="Ej: 1020304050"
-                                   class="w-full text-sm font-mono font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none bg-white">
+                            <input type="text" x-model="devIdTerceroCliente" x-ref="devNitClienteInput" placeholder="Ej: 1020304050"
+                                   class="w-full text-sm md:text-base font-mono font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none bg-white">
                         </div>
 
                         <!-- Resumen de Totales a Acreditar -->
-                        <div class="bg-gray-900 text-white rounded-lg p-3 space-y-1">
-                            <div class="flex justify-between text-xs text-gray-300">
+                        <div class="bg-gray-900 text-white rounded-lg p-3.5 space-y-1.5">
+                            <div class="flex justify-between text-xs md:text-sm text-gray-300">
                                 <span>Base Mercancía:</span>
-                                <span class="font-mono" x-text="formatCOP(devTotales.mercancia)"></span>
+                                <span class="font-mono font-semibold text-base" x-text="formatCOP(devTotales.mercancia)"></span>
                             </div>
-                            <div class="flex justify-between text-xs text-gray-300">
+                            <div class="flex justify-between text-xs md:text-sm text-gray-300">
                                 <span>IVA + Impoconsumo:</span>
-                                <span class="font-mono" x-text="formatCOP(devTotales.iva + devTotales.inc)"></span>
+                                <span class="font-mono font-semibold text-base" x-text="formatCOP(devTotales.iva + devTotales.inc)"></span>
                             </div>
-                            <div class="flex justify-between text-base font-black text-rose-400 border-t border-gray-700 pt-1">
-                                <span>TOTAL A DEVOLVER:</span>
-                                <span class="font-mono" x-text="formatCOP(devTotales.total)"></span>
+                            <div class="flex justify-between items-baseline border-t border-gray-700 pt-1.5">
+                                <span class="text-sm md:text-base font-black text-rose-300">TOTAL NOTA CRÉDITO:</span>
+                                <span class="text-xl md:text-2xl font-mono font-bold text-rose-400" x-text="formatCOP(devTotales.total)"></span>
+                            </div>
+                            <div class="flex justify-between items-baseline pt-0.5" x-show="devModoLiquidacion === 'EFECTIVO'">
+                                <span class="text-xs md:text-sm font-bold text-green-300">Efectivo a Entregar:</span>
+                                <span class="text-xl md:text-2xl font-mono font-bold text-green-400" x-text="formatCOP(devTotales.total)"></span>
+                            </div>
+                            <div class="flex justify-between items-baseline pt-0.5" x-show="devModoLiquidacion === 'BONO'">
+                                <span class="text-xs md:text-sm font-bold text-amber-300">Bono a Generar:</span>
+                                <span class="text-xl md:text-2xl font-mono font-bold text-amber-400" x-text="formatCOP(devTotales.total)"></span>
                             </div>
                         </div>
                     </div>
+                </div>
+            </div>
+
+            <!-- Barra compacta de ayuda de teclas de función en NC (100% teclado) -->
+            <div class="bg-gray-900 text-gray-200 px-4 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 shrink-0">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span><kbd class="pos-fkey bg-gray-700 text-yellow-300 px-1.5 py-0.5 rounded font-bold">F2</kbd> Buscar</span>
+                    <span><kbd class="pos-fkey bg-gray-700 text-yellow-300 px-1.5 py-0.5 rounded font-bold">F4</kbd> Con/Sin Tiquete</span>
+                    <span><kbd class="pos-fkey bg-gray-700 text-yellow-300 px-1.5 py-0.5 rounded font-bold">↑↓</kbd> Navegar</span>
+                    <span><kbd class="pos-fkey bg-gray-700 text-yellow-300 px-1.5 py-0.5 rounded font-bold">Enter</kbd> Cantidad</span>
+                    <span><kbd class="pos-fkey bg-gray-700 text-yellow-300 px-1.5 py-0.5 rounded font-bold">F8</kbd> Efectivo/Bono</span>
+                    <span><kbd class="pos-fkey bg-gray-700 text-yellow-300 px-1.5 py-0.5 rounded font-bold">F9</kbd> Emitir NC</span>
+                    <span><kbd class="pos-fkey bg-gray-700 text-yellow-300 px-1.5 py-0.5 rounded font-bold">Esc</kbd> Salir</span>
                 </div>
             </div>
 
@@ -1425,13 +1520,56 @@
             <div class="bg-gray-100 px-4 py-3 flex items-center justify-between gap-2 border-t shrink-0">
                 <button type="button" @click="showDevolucionModal = false" :disabled="devGuardando"
                         class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded">
-                    Cancelar
+                    Cancelar (Esc)
                 </button>
                 <button type="button" @click="confirmarDevolucionPOS()"
                         :disabled="devGuardando || devTotales.total <= 0"
-                        class="bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-black py-2.5 px-6 rounded-lg shadow-lg text-sm uppercase">
-                    <span x-text="devGuardando ? 'Procesando Nota Crédito...' : '✅ Confirmar Nota Crédito (' + formatCOP(devTotales.total) + ')'"></span>
+                        class="bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-black py-2.5 px-6 rounded-lg shadow-lg text-sm md:text-base uppercase">
+                    <span x-text="devGuardando ? 'Procesando Nota Crédito...' : '✅ [F9] Confirmar Nota Crédito (' + formatCOP(devTotales.total) + ')'"></span>
                 </button>
+            </div>
+
+            <!-- SUBMODAL: CAPTURA DE CANTIDAD A DEVOLVER (SIN FLECHAS / SPINNERS) -->
+            <div x-show="showDevQtyModal" style="display: none;"
+                 class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-60 p-4">
+                <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-5 border-4 border-rose-700 space-y-3" @click.stop>
+                    <div class="flex items-center justify-between border-b pb-2">
+                        <h4 class="text-lg font-black text-rose-950">🔢 Cantidad a Devolver</h4>
+                        <button type="button" @click="cerrarModalCantidadNC()" class="text-2xl font-black text-gray-500 hover:text-gray-900">&times;</button>
+                    </div>
+                    <template x-if="devQtyEditIndex >= 0 && devItems[devQtyEditIndex]">
+                        <div class="space-y-3">
+                            <div class="bg-gray-50 p-2.5 rounded border border-gray-200">
+                                <p class="font-mono text-sm font-bold text-rose-800" x-text="devItems[devQtyEditIndex].cod_articulo || devItems[devQtyEditIndex].id_articulo"></p>
+                                <p class="text-base font-bold text-gray-900" x-text="devItems[devQtyEditIndex].descripcion"></p>
+                                <p class="text-xs font-semibold text-gray-600 mt-1" x-show="!devSinFactura">
+                                    Máximo disponible: <span class="font-mono font-black text-blue-800 text-sm" x-text="fmtQty(devItems[devQtyEditIndex].cantidad_disponible)"></span>
+                                </p>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1 text-center">Ingrese la cantidad y presione Enter:</label>
+                                <input type="number" step="0.001" min="0"
+                                       :max="devSinFactura ? 9999 : devItems[devQtyEditIndex].cantidad_disponible"
+                                       x-model="devQtyEditValue"
+                                       x-ref="devQtyModalInput"
+                                       @focus="$el.select()"
+                                       @keydown.enter.prevent="confirmarModalCantidadNC()"
+                                       @keydown.escape.prevent="cerrarModalCantidadNC()"
+                                       class="no-spinners w-full text-2xl font-mono font-bold text-center p-3 border-2 border-rose-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-300">
+                            </div>
+                            <div class="flex justify-end gap-2 pt-1">
+                                <button type="button" @click="cerrarModalCantidadNC()"
+                                        class="px-4 py-2 rounded bg-gray-500 hover:bg-gray-600 text-white font-bold text-sm">
+                                    Cancelar (Esc)
+                                </button>
+                                <button type="button" @click="confirmarModalCantidadNC()"
+                                        class="px-5 py-2 rounded bg-rose-700 hover:bg-rose-800 text-white font-black text-sm">
+                                    Aceptar (Enter)
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
             </div>
         </div>
     </div>
@@ -1444,63 +1582,63 @@
                 <button type="button" @click="showDevolucionReceiptModal = false" class="text-gray-500 hover:text-black font-black text-2xl">&times;</button>
             </div>
 
-            <div id="thermal-nc-print-area" class="border-2 border-dashed border-gray-400 p-4 bg-gray-50 rounded font-mono text-xs text-gray-900 space-y-2">
+            <div id="thermal-nc-print-area" class="border-2 border-dashed border-gray-500 p-4 bg-white rounded font-mono text-[13.5px] font-semibold text-black space-y-2">
                 <template x-if="lastIssuedDevolucion">
-                    <div>
-                        <div class="text-center font-bold border-b pb-2 mb-2">
-                            <p class="text-sm uppercase">{{ request.session.nom_empresa|default:'NORTH COMERCIAL S.A.S.' }}</p>
-                            <p class="text-xs font-black">NOTA CRÉDITO / DEVOLUCIÓN POS</p>
-                            <p class="text-[11px]">N.º: <span x-text="lastIssuedDevolucion.numero_devolucion"></span></p>
+                    <div class="space-y-1">
+                        <div class="text-center font-bold border-b-2 border-black pb-2 mb-2">
+                            <p class="thermal-header-title uppercase">{{ request.session.nom_empresa|default:'NORTH COMERCIAL S.A.S.' }}</p>
+                            <p class="thermal-subtitle">NOTA CRÉDITO / DEVOLUCIÓN POS</p>
+                            <p class="text-[14px] font-black">N.º: <span x-text="lastIssuedDevolucion.numero_devolucion"></span></p>
                         </div>
-                        <p>Fecha: <span x-text="lastIssuedDevolucion.fecha_devolucion"></span></p>
-                        <p>Caja: <span x-text="lastIssuedDevolucion.caja_id"></span> · Turno #<span x-text="lastIssuedDevolucion.turno_id"></span></p>
-                        <p>Tiquete Origen: <span class="font-bold" x-text="lastIssuedDevolucion.sin_factura ? 'SIN FACTURA' : lastIssuedDevolucion.ticket_origen"></span></p>
-                        <p>Cliente: <span x-text="lastIssuedDevolucion.id_tercero_cliente || '222222222222'"></span></p>
-                        <p>Causal: <span x-text="lastIssuedDevolucion.causal_codigo + ' (' + lastIssuedDevolucion.destino_inventario + ')'"></span></p>
-                        <p>Autorizó: <span x-text="lastIssuedDevolucion.supervisor_username"></span></p>
-                        <p class="border-b my-1.5"></p>
+                        <p class="text-[13.5px]">Fecha: <span class="font-bold" x-text="lastIssuedDevolucion.fecha_devolucion"></span></p>
+                        <p class="text-[13.5px]">Caja: <span class="font-bold" x-text="lastIssuedDevolucion.caja_id"></span> · Turno #<span class="font-bold" x-text="lastIssuedDevolucion.turno_id"></span></p>
+                        <p class="text-[13.5px]">Tiquete Origen: <span class="font-black" x-text="lastIssuedDevolucion.sin_factura ? 'SIN FACTURA' : lastIssuedDevolucion.ticket_origen"></span></p>
+                        <p class="text-[13.5px]">Cliente: <span class="font-bold" x-text="lastIssuedDevolucion.id_tercero_cliente || '222222222222'"></span></p>
+                        <p class="text-[13.5px]">Causal: <span class="font-bold" x-text="lastIssuedDevolucion.causal_codigo + ' (' + lastIssuedDevolucion.destino_inventario + ')'"></span></p>
+                        <p class="text-[13.5px]">Autorizó: <span class="font-bold" x-text="lastIssuedDevolucion.supervisor_username"></span></p>
+                        <p class="border-b border-black my-1.5"></p>
                         <div class="space-y-1">
                             <template x-for="(dit, dix) in lastIssuedDevolucion.items" :key="dix">
-                                <div class="flex justify-between text-[11px]">
-                                    <span x-text="fmtQty(dit.cantidad_devuelta) + 'x ' + dit.descripcion"></span>
-                                    <span x-text="formatCOP(dit.total_linea)"></span>
+                                <div class="thermal-item-row flex justify-between gap-2">
+                                    <span class="font-bold" x-text="fmtQty(dit.cantidad_devuelta) + 'x ' + dit.descripcion"></span>
+                                    <span class="font-bold shrink-0" x-text="formatCOP(dit.total_linea)"></span>
                                 </div>
                             </template>
                         </div>
-                        <p class="border-b my-1.5"></p>
-                        <div class="flex justify-between text-[11px]">
+                        <p class="border-b-2 border-black my-1.5"></p>
+                        <div class="thermal-subtotal-row flex justify-between">
                             <span>BASE MERCANCÍA:</span>
                             <span x-text="formatCOP(lastIssuedDevolucion.tot_mercancia)"></span>
                         </div>
-                        <div class="flex justify-between text-[11px]">
+                        <div class="thermal-subtotal-row flex justify-between">
                             <span>IVA / INC:</span>
                             <span x-text="formatCOP((lastIssuedDevolucion.tot_iva || 0) + (lastIssuedDevolucion.tot_impoconsumo || 0))"></span>
                         </div>
-                        <div class="flex justify-between font-black text-sm border-t pt-1 mt-1">
-                            <span>TOTAL ACREDITADO:</span>
+                        <div class="thermal-total-row flex justify-between items-baseline border-t-2 border-black pt-1 mt-1">
+                            <span>TOTAL NC:</span>
                             <span x-text="formatCOP(lastIssuedDevolucion.tot_devolucion)"></span>
                         </div>
-                        <p class="text-[11px] font-bold mt-1">
-                            LIQUIDACIÓN: <span x-text="lastIssuedDevolucion.modo_liquidacion"></span>
+                        <p class="thermal-subtotal-row mt-1">
+                            LIQUIDACIÓN: <span class="font-black" x-text="lastIssuedDevolucion.modo_liquidacion"></span>
                         </p>
-                        <p class="text-[10px] text-gray-600 mt-1">Obs: <span x-text="lastIssuedDevolucion.observacion"></span></p>
+                        <p class="text-[13px] font-semibold mt-1">Obs: <span x-text="lastIssuedDevolucion.observacion"></span></p>
 
                         <!-- TIRILLA INDEPENDIENTE DEL BONO DE COMPRA (SI APLICA) -->
                         <template x-if="lastIssuedBono">
-                            <div class="thermal-page-break mt-4 pt-3 border-t-2 border-dashed border-gray-800 text-center space-y-1">
-                                <p class="text-sm font-black uppercase">🎟️ BONO DE COMPRA AL PORTADOR / CLIENTE</p>
-                                <p class="text-[11px] font-bold">{{ request.session.nom_empresa|default:'NORTH COMERCIAL S.A.S.' }}</p>
-                                <div class="my-2 py-2 px-1 bg-white border border-black rounded">
+                            <div class="thermal-page-break mt-4 pt-3 border-t-2 border-dashed border-black text-center space-y-1.5">
+                                <p class="thermal-header-title uppercase">🎟️ BONO DE COMPRA AL PORTADOR / CLIENTE</p>
+                                <p class="thermal-subtitle">{{ request.session.nom_empresa|default:'NORTH COMERCIAL S.A.S.' }}</p>
+                                <div class="my-2 py-2.5 px-2 bg-white border-2 border-black rounded">
                                     <!-- Representación visual de código de barras en tirilla 80mm -->
-                                    <p class="font-mono text-base tracking-[0.2em] font-black leading-none select-none">||| || |||| | ||| || |||| |||</p>
-                                    <p class="font-mono text-sm font-black mt-1" x-text="lastIssuedBono.codigo_bono"></p>
+                                    <p class="font-mono text-lg tracking-[0.2em] font-black leading-none select-none">||| || |||| | ||| || |||| |||</p>
+                                    <p class="thermal-total-row font-mono mt-1.5" x-text="lastIssuedBono.codigo_bono"></p>
                                 </div>
-                                <p class="text-base font-black">VALOR BONO: <span x-text="formatCOP(lastIssuedBono.valor_inicial)"></span></p>
-                                <p class="text-[11px]">Beneficiario: <span class="font-bold" x-text="lastIssuedBono.id_tercero || 'PORTADOR'"></span></p>
-                                <p class="text-[11px]">Emisión: <span x-text="lastIssuedBono.fecha_emision"></span></p>
-                                <p class="text-[11px] font-bold">Vence: <span x-text="lastIssuedBono.fecha_vencimiento"></span></p>
-                                <p class="text-[10px] font-mono">Cód. Seguridad: <span class="font-bold" x-text="lastIssuedBono.codigo_seguridad"></span></p>
-                                <p class="text-[10px] mt-1">Presente este bono en caja para redimirlo parcial o totalmente antes de su vencimiento.</p>
+                                <p class="thermal-total-row">VALOR BONO: <span x-text="formatCOP(lastIssuedBono.valor_inicial)"></span></p>
+                                <p class="text-[13.5px]">Beneficiario: <span class="font-bold" x-text="lastIssuedBono.id_tercero || 'PORTADOR'"></span></p>
+                                <p class="text-[13.5px]">Emisión: <span class="font-bold" x-text="lastIssuedBono.fecha_emision"></span></p>
+                                <p class="thermal-subtotal-row">Vence: <span class="font-black" x-text="lastIssuedBono.fecha_vencimiento"></span></p>
+                                <p class="text-[13px] font-mono">Cód. Seguridad: <span class="font-black" x-text="lastIssuedBono.codigo_seguridad"></span></p>
+                                <p class="text-[12.5px] font-semibold mt-1">Presente este bono en caja para redimirlo parcial o totalmente antes de su vencimiento.</p>
                             </div>
                         </template>
                     </div>
@@ -1674,6 +1812,10 @@ function posApp() {
         devBuscando: false,
         devGuardando: false,
         devError: '',
+        ncSelectedIndex: 0,
+        showDevQtyModal: false,
+        devQtyEditIndex: -1,
+        devQtyEditValue: 0,
         lastIssuedDevolucion: null,
         lastIssuedBono: null,
         cierreZDevolucionesLocales: [],
@@ -1715,6 +1857,7 @@ function posApp() {
             if (this.isOnline) {
                 this.triggerSync();
                 this.syncPromociones();
+                this.syncTercerosInicial();
                 this.fetchPuntosSaldo();
             }
         },
@@ -1910,7 +2053,21 @@ function posApp() {
             }
             await this.syncCatalog();
             await this.syncPromociones();
+            await this.syncTercerosInicial();
             alert('Catálogo maestro y Reglas de Promociones actualizados correctamente.');
+        },
+
+        async syncTercerosInicial() {
+            if (!this.isOnline) return;
+            try {
+                const res = await fetch('/pos/api/terceros/?q=');
+                const data = await res.json();
+                if (data.status === 'success' && Array.isArray(data.terceros) && window.posDB && window.posDB.saveTerceros) {
+                    await window.posDB.saveTerceros(data.terceros, this.sesionTokenEmpresa);
+                }
+            } catch (e) {
+                console.warn('[POS] No se pudo precargar caché offline de terceros:', e);
+            }
         },
 
         filterCatalog() {
@@ -2694,6 +2851,7 @@ function posApp() {
         },
 
         cerrarModalActivo() {
+            if (this.showDevQtyModal) { this.cerrarModalCantidadNC(); return true; }
             if (this.showFkeysModal) { this.showFkeysModal = false; }
             else if (this.showPaymentModal) { this.showPaymentModal = false; }
             else if (this.showClienteModal) { this.showClienteModal = false; }
@@ -2707,8 +2865,98 @@ function posApp() {
             return true;
         },
 
+        manejarKeydownNC(e) {
+            if (this.showDevQtyModal) {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    this.cerrarModalCantidadNC();
+                    return;
+                }
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    this.confirmarModalCantidadNC();
+                    return;
+                }
+                if (/^F([1-9]|1[0-2])$/.test(e.key)) {
+                    e.preventDefault();
+                }
+                return;
+            }
+
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                this.cerrarModalActivo();
+                return;
+            }
+
+            if (/^F([1-9]|1[0-2])$/.test(e.key) && !e.shiftKey) {
+                e.preventDefault();
+                if (e.repeat) return;
+                if (e.key === 'F2') {
+                    this.enfocarBusquedaNC(true);
+                } else if (e.key === 'F4') {
+                    if (this.politicaDevoluciones.pos_permite_dev_sin_factura === 'S') {
+                        this.cambiarModoDevolucion(!this.devSinFactura);
+                    }
+                } else if (e.key === 'F8') {
+                    this.alternarModoLiquidacionNC();
+                } else if (e.key === 'F9') {
+                    this.accionTeclaConfirmarNC();
+                }
+                return;
+            }
+
+            const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+            const tipoInput = (e.target && e.target.type) ? String(e.target.type).toLowerCase() : '';
+            const enCampoTexto = (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && tipoInput === 'text'));
+
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                const totalTickets = this.devClienteTickets.length;
+                const totalItems = this.devItems.length;
+                const total = totalTickets > 0 ? totalTickets : totalItems;
+                if (total <= 0) return;
+                e.preventDefault();
+                if (e.target && typeof e.target.blur === 'function' && enCampoTexto) {
+                    e.target.blur();
+                }
+                if (e.key === 'ArrowDown') {
+                    this.ncSelectedIndex = Math.min(total - 1, this.ncSelectedIndex + 1);
+                } else {
+                    this.ncSelectedIndex = Math.max(0, this.ncSelectedIndex - 1);
+                }
+                this.$nextTick(() => {
+                    const attr = totalTickets > 0 ? 'data-nc-ticket-idx' : 'data-nc-item-idx';
+                    const rowEl = document.querySelector(`[${attr}="${this.ncSelectedIndex}"]`);
+                    if (rowEl && rowEl.scrollIntoView) rowEl.scrollIntoView({ block: 'nearest' });
+                });
+                return;
+            }
+
+            if ((e.key === 'Enter' || e.key === ' ') && !enCampoTexto && tag !== 'BUTTON') {
+                if (this.devClienteTickets.length > 0) {
+                    const tk = this.devClienteTickets[this.ncSelectedIndex] || this.devClienteTickets[0];
+                    if (tk) {
+                        e.preventDefault();
+                        this.seleccionarTicketDeLista(tk.ticket_id);
+                    }
+                    return;
+                }
+                if (this.devItems.length > 0) {
+                    e.preventDefault();
+                    const idx = (this.ncSelectedIndex >= 0 && this.ncSelectedIndex < this.devItems.length)
+                        ? this.ncSelectedIndex : 0;
+                    this.abrirModalCantidadNC(idx);
+                    return;
+                }
+            }
+        },
+
         onKeydown(e) {
             if (e.ctrlKey || e.altKey || e.metaKey) return;
+            if (this.showDevolucionModal) {
+                this.manejarKeydownNC(e);
+                return;
+            }
             // F1-F12: se interceptan siempre (evita ayuda/recarga/pantalla completa del navegador)
             if (/^F([1-9]|1[0-2])$/.test(e.key) && !e.shiftKey) {
                 e.preventDefault();
@@ -2921,8 +3169,12 @@ function posApp() {
             const ticket = {
                 ticket_id: ticketId,
                 consecutivo_num: consecutivoNum,
+                token_empresa: this.sesionTokenEmpresa,
                 id_tercero: this.cliente.id_tercero,
+                cod_tercero: this.cliente.cod_tercero || this.cliente.id_tercero,
+                nit: this.cliente.cod_tercero || this.cliente.id_tercero,
                 nom_tercero: this.cliente.nom_tercero,
+                nombre_cliente: this.cliente.nom_tercero,
                 fch_ticket: new Date().toLocaleString('es-CO'),
                 tot_mercancia: this.totMercancia,
                 tot_iva: this.totIVA,
@@ -3047,6 +3299,9 @@ function posApp() {
                 const data = await res.json();
                 if (data.status === 'success') {
                     this.tercerosResults = data.terceros;
+                    if (window.posDB && window.posDB.saveTerceros) {
+                        await window.posDB.saveTerceros(data.terceros, this.sesionTokenEmpresa);
+                    }
                 }
             } catch (e) {
                 console.error(e);
@@ -3236,9 +3491,13 @@ function posApp() {
             this.devObservacion = '';
             this.devIdTerceroCliente = '';
             this.devError = '';
+            this.ncSelectedIndex = 0;
+            this.showDevQtyModal = false;
+            this.devQtyEditIndex = -1;
             const modoPol = this.politicaDevoluciones.pos_modo_devolucion || 'AMBOS';
             this.devModoLiquidacion = (modoPol === 'EFECTIVO') ? 'EFECTIVO' : 'BONO';
             this.showDevolucionModal = true;
+            this.enfocarBusquedaNC(false);
         },
 
         cambiarModoDevolucion(sinFac) {
@@ -3247,9 +3506,112 @@ function posApp() {
             this.devClienteTickets = [];
             this.devItems = [];
             this.devError = '';
+            this.ncSelectedIndex = 0;
+            this.showDevQtyModal = false;
             if (this.devSinFactura) {
                 this.devModoLiquidacion = 'BONO';
             }
+            this.enfocarBusquedaNC(false);
+        },
+
+        enfocarBusquedaNC(alternarCliente = false) {
+            this.$nextTick(() => {
+                if (this.devSinFactura) {
+                    const el = this.$refs.devArticuloLibreInput;
+                    if (el) { el.focus(); el.select(); }
+                } else {
+                    const tkEl = this.$refs.devTicketInput;
+                    const clEl = this.$refs.devClienteInput;
+                    if (alternarCliente && document.activeElement === tkEl && clEl) {
+                        clEl.focus();
+                        clEl.select();
+                    } else if (tkEl) {
+                        tkEl.focus();
+                        tkEl.select();
+                    }
+                }
+            });
+        },
+
+        abrirModalCantidadNC(idx) {
+            const it = this.devItems[idx];
+            if (!it) return;
+            if (!this.devSinFactura && Number(it.cantidad_disponible || 0) <= 0) {
+                this.notificar('Esta línea ya no tiene unidades disponibles para devolver.');
+                return;
+            }
+            this.ncSelectedIndex = idx;
+            this.devQtyEditIndex = idx;
+            const actual = Number(it.cantidad_a_devolver || 0);
+            const sugerida = actual > 0
+                ? actual
+                : (this.devSinFactura ? 1 : Math.min(1, Number(it.cantidad_disponible || 1)));
+            this.devQtyEditValue = sugerida;
+            this.showDevQtyModal = true;
+            this.$nextTick(() => {
+                const inp = this.$refs.devQtyModalInput;
+                if (inp) { inp.focus(); inp.select(); }
+            });
+        },
+
+        confirmarModalCantidadNC() {
+            if (this.devQtyEditIndex >= 0 && this.devItems[this.devQtyEditIndex]) {
+                const val = this.parseQty(this.devQtyEditValue);
+                this.devItems[this.devQtyEditIndex].cantidad_a_devolver = isNaN(val) ? 0 : val;
+                this.normalizarCantidadDevolucion(this.devQtyEditIndex);
+            }
+            this.cerrarModalCantidadNC();
+        },
+
+        cerrarModalCantidadNC() {
+            this.showDevQtyModal = false;
+            this.devQtyEditIndex = -1;
+        },
+
+        alternarModoLiquidacionNC() {
+            if (this.devSinFactura) {
+                this.devModoLiquidacion = 'BONO';
+                this.notificar('Devolución sin tiquete liquida obligatoriamente en Bono de Compra.');
+                return;
+            }
+            if (this.devModoLiquidacion === 'BONO' && this.puedeLiquidarEfectivo) {
+                this.devModoLiquidacion = 'EFECTIVO';
+            } else if (this.devModoLiquidacion === 'EFECTIVO' && this.puedeLiquidarBono) {
+                this.devModoLiquidacion = 'BONO';
+            } else if (this.$refs.devCausalSelect) {
+                this.$refs.devCausalSelect.focus();
+            }
+        },
+
+        accionTeclaConfirmarNC() {
+            const lineasActivas = (this.devItems || []).filter(it => Number(it.cantidad_a_devolver || 0) > 0);
+            if (lineasActivas.length === 0 || this.devTotales.total <= 0) {
+                if (this.devItems.length > 0) {
+                    this.abrirModalCantidadNC(this.ncSelectedIndex >= 0 ? this.ncSelectedIndex : 0);
+                } else {
+                    this.enfocarBusquedaNC(false);
+                }
+                return;
+            }
+            if (String(this.devObservacion || '').trim().length < 10) {
+                this.devError = 'Ingrese la observación justificativa (mínimo 10 caracteres) antes de emitir la Nota Crédito.';
+                this.$nextTick(() => {
+                    if (this.$refs.devObservacionInput) this.$refs.devObservacionInput.focus();
+                });
+                return;
+            }
+            const nitCli = String(this.devIdTerceroCliente || '').trim();
+            if (this.devSinFactura && (!nitCli || nitCli === '222222222222')) {
+                this.devError = 'Ingrese la Cédula o NIT del cliente beneficiario del Bono.';
+                this.$nextTick(() => {
+                    if (this.$refs.devNitClienteInput) {
+                        this.$refs.devNitClienteInput.focus();
+                        this.$refs.devNitClienteInput.select();
+                    }
+                });
+                return;
+            }
+            this.confirmarDevolucionPOS();
         },
 
         // Convierte un tiquete local de IndexedDB al formato de detalle para devolución offline
@@ -3296,7 +3658,10 @@ function posApp() {
             return {
                 ticket_id: localTk.ticket_id,
                 id_tercero: localTk.id_tercero || '222222222222',
-                nom_tercero: localTk.nom_tercero || 'CONSUMIDOR FINAL',
+                cod_tercero: localTk.cod_tercero || localTk.nit || localTk.id_tercero || '222222222222',
+                nit: localTk.nit || localTk.cod_tercero || localTk.id_tercero || '222222222222',
+                nom_tercero: localTk.nom_tercero || localTk.nombre_cliente || 'CONSUMIDOR FINAL',
+                nombre_cliente: localTk.nombre_cliente || localTk.nom_tercero || 'CONSUMIDOR FINAL',
                 fch_ticket: localTk.fch_ticket || '',
                 tot_ticket: Number(localTk.tot_ticket || 0),
                 items: items
@@ -3335,7 +3700,7 @@ function posApp() {
             }
 
             // Fallback a IndexedDB local
-            const localTk = await window.posDB.getTicketByNumero(num);
+            const localTk = await window.posDB.getTicketByNumero(num, this.sesionTokenEmpresa);
             if (!localTk) {
                 this.devError = `No se encontró el tiquete "${num}" en el servidor ni en la memoria local de esta caja.`;
                 return;
@@ -3348,7 +3713,7 @@ function posApp() {
             const cli = String(this.devClienteQuery || '').trim();
             this.devError = '';
             if (!cli) {
-                this.devError = 'Digite la cédula, NIT o nombre del cliente.';
+                this.devError = 'Digite el NIT, código o nombre del cliente.';
                 return;
             }
             this.devBuscando = true;
@@ -3358,6 +3723,7 @@ function posApp() {
                     const data = await res.json();
                     if (res.ok && data.ok) {
                         this.devClienteTickets = data.tickets || [];
+                        this.ncSelectedIndex = 0;
                         if (this.devClienteTickets.length === 0) {
                             this.devError = `No se encontraron tiquetes recientes para "${cli}".`;
                         }
@@ -3370,14 +3736,18 @@ function posApp() {
                 this.devBuscando = false;
             }
 
-            const locales = await window.posDB.getTicketsByCliente(cli);
+            const locales = await window.posDB.getTicketsByCliente(cli, this.sesionTokenEmpresa);
             this.devClienteTickets = (locales || []).map(t => ({
                 ticket_id: t.ticket_id,
                 fch_ticket: t.fch_ticket,
                 id_tercero: t.id_tercero,
-                nom_tercero: t.nom_tercero,
+                cod_tercero: t.cod_tercero || t.nit || t.id_tercero,
+                nit: t.nit || t.cod_tercero || t.id_tercero,
+                nom_tercero: t.nom_tercero || t.nombre_cliente,
+                nombre_cliente: t.nombre_cliente || t.nom_tercero,
                 tot_ticket: t.tot_ticket
             }));
+            this.ncSelectedIndex = 0;
             if (this.devClienteTickets.length === 0) {
                 this.devError = `No se encontraron tiquetes locales para el cliente "${cli}".`;
             }
@@ -3391,12 +3761,13 @@ function posApp() {
 
         cargarTicketEnFormularioDev(ticketObj) {
             this.devTicketActual = ticketObj;
-            this.devIdTerceroCliente = (ticketObj.id_tercero && ticketObj.id_tercero !== '222222222222')
-                ? ticketObj.id_tercero : '';
+            const docCli = ticketObj.cod_tercero || ticketObj.nit || ticketObj.id_tercero || '';
+            this.devIdTerceroCliente = (docCli && docCli !== '222222222222') ? docCli : '';
             this.devItems = (ticketObj.items || []).map(it => ({
                 ...it,
                 cantidad_a_devolver: 0
             }));
+            this.ncSelectedIndex = 0;
             this.ajustarModoLiquidacionPermitido();
         },
 
@@ -3421,50 +3792,32 @@ function posApp() {
                     throw new Error('OFFLINE_ARTICULO');
                 }
             } catch (e) {
-                const qLow = q.toLowerCase();
-                const found = (this.catalog || []).find(it =>
-                    String(it.id_articulo || '').toLowerCase() === qLow ||
-                    String(it.referencia || '').toLowerCase() === qLow ||
-                    String(it.codigo_barras || '').toLowerCase() === qLow ||
-                    String(it.nom_articulo || '').toLowerCase().includes(qLow)
-                );
-                if (!found) {
+                // Búsqueda offline vía PosDB.buscarArticuloOffline (retorna siempre producto terminado sin desglosar)
+                if (window.posDB && typeof window.posDB.buscarArticuloOffline === 'function') {
+                    art = await window.posDB.buscarArticuloOffline(q);
+                }
+                if (!art) {
                     this.devError = `Sin red y no se encontró "${q}" en el catálogo local.`;
                     return;
                 }
-                const precioConImp = Number(found.precio || 0);
-                const pIva = Number(found.porc_gravamen || 0);
-                const incFijo = Number(found.vlr_inc_fijo_unit || 0);
-                const saldo = Math.max(0, precioConImp - incFijo);
-                const base = this.r2(saldo / (1 + pIva / 100));
-                const iva = this.r2(precioConImp - incFijo - base);
-                art = {
-                    id_articulo: found.id_articulo,
-                    cod_articulo: found.referencia || found.id_articulo,
-                    descripcion: found.nom_articulo,
-                    unidad_medida: 'UND',
-                    porcentaje_iva: pIva,
-                    precio_unitario_neto: base,
-                    vlr_iva_unitario: iva,
-                    vlr_impoconsumo_unitario: incFijo,
-                    precio_unitario_con_impuestos: precioConImp
-                };
             } finally {
                 this.devBuscando = false;
             }
 
             if (!art) return;
+            // Producto terminado único (nunca expande componentes hijos aunque sea compuesto/ancheta)
             const existIdx = this.devItems.findIndex(x => String(x.id_articulo) === String(art.id_articulo));
             if (existIdx >= 0) {
                 this.devItems[existIdx].cantidad_a_devolver = this.rQty(
                     Number(this.devItems[existIdx].cantidad_a_devolver || 0) + 1
                 );
+                this.ncSelectedIndex = existIdx;
             } else {
                 this.devItems.push({
                     ticket_detail_id: null,
                     id_articulo: art.id_articulo,
-                    cod_articulo: art.cod_articulo,
-                    descripcion: art.descripcion,
+                    cod_articulo: art.cod_articulo || art.referencia || art.id_articulo,
+                    descripcion: art.descripcion || art.nom_articulo,
                     unidad_medida: art.unidad_medida || 'UND',
                     cantidad_facturada: 0,
                     cantidad_ya_devuelta: 0,
@@ -3474,11 +3827,15 @@ function posApp() {
                     porcentaje_iva: Number(art.porcentaje_iva || 0),
                     vlr_iva_unitario: Number(art.vlr_iva_unitario || 0),
                     vlr_impoconsumo_unitario: Number(art.vlr_impoconsumo_unitario || 0),
-                    precio_unitario_con_impuestos: Number(art.precio_unitario_con_impuestos || 0)
+                    precio_unitario_con_impuestos: Number(art.precio_unitario_con_impuestos || 0),
+                    es_compuesto: false,
+                    componentes: []
                 });
+                this.ncSelectedIndex = this.devItems.length - 1;
             }
             this.devArticuloLibreQuery = '';
             this.devModoLiquidacion = 'BONO';
+            this.enfocarBusquedaNC(false);
         },
 
         normalizarCantidadDevolucion(idx) {
