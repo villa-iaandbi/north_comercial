@@ -53,10 +53,11 @@
         body * {
             visibility: hidden;
         }
-        #thermal-receipt-area, #thermal-receipt-area * {
+        #thermal-receipt-area, #thermal-receipt-area *,
+        #thermal-nc-print-area, #thermal-nc-print-area * {
             visibility: visible;
         }
-        #thermal-receipt-area {
+        #thermal-receipt-area, #thermal-nc-print-area {
             position: absolute;
             left: 0;
             top: 0;
@@ -66,6 +67,13 @@
             font-size: 11px;
             color: #000;
             background: #fff;
+        }
+        .thermal-page-break {
+            page-break-before: always;
+            break-before: page;
+            margin-top: 8mm;
+            border-top: 2px dashed #000;
+            padding-top: 5mm;
         }
     }
 </style>
@@ -137,6 +145,12 @@
             <button type="button" @click="abrirConfigTeclas()" title="Configurar teclas de función"
                     class="bg-gray-700 hover:bg-gray-600 font-bold px-2 py-1 rounded text-xs">⌨ Teclas (F1-F12)</button>
             <button x-show="!turno.abierto" style="display:none" @click="showAperturaModal = true" class="btn-pos-success text-xs py-1 px-3">+ Apertura de Caja</button>
+            <button type="button" x-show="turno.abierto" style="display:none" @click="iniciarFlujoDevolucion()"
+                    :disabled="!turno.abierto || cart.length > 0"
+                    :title="cart.length > 0 ? 'Limpia o cobra el carrito actual antes de abrir Devoluciones / NC' : 'Registrar Devolución / Nota Crédito POS'"
+                    class="bg-rose-700 hover:bg-rose-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-xs py-1 px-3 rounded shadow">
+                ↩ Devolución / NC
+            </button>
             <button type="button" x-show="turno.abierto" style="display:none" @click="openCierreZModal()"
                     class="bg-yellow-600 hover:bg-yellow-500 text-white font-extrabold text-xs py-1 px-3 rounded shadow">
                 ⚡ Cierre Z
@@ -509,6 +523,46 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Bono de Compra / Saldo a Favor (SPEC-016 v2.0) -->
+                <div class="pt-2 border-t border-gray-200 space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <div>
+                            <label class="text-sm font-extrabold text-amber-900 uppercase">🎟️ Bono de Compra:</label>
+                            <p class="text-[11px] font-semibold text-gray-500">Escanee o digite el código del bono redimible</p>
+                        </div>
+                        <div class="flex items-center space-x-1.5">
+                            <input type="text" x-model="bonoCodigoInput" @keydown.enter.prevent="validarYAplicarBono()"
+                                   placeholder="BN-CJ01-..."
+                                   class="w-40 text-sm font-mono font-bold uppercase p-2 border-2 border-amber-400 rounded focus:border-amber-600 focus:outline-none">
+                            <button type="button" @click="validarYAplicarBono()" :disabled="bonoValidando || !bonoCodigoInput.trim()"
+                                    class="bg-amber-600 hover:bg-amber-700 disabled:bg-gray-400 text-white font-black text-xs px-2.5 py-2.5 rounded uppercase">
+                                <span x-text="bonoValidando ? '...' : 'Validar / Aplicar'"></span>
+                            </button>
+                        </div>
+                    </div>
+                    <p x-show="bonoErrorMsg" style="display:none" class="text-xs font-bold text-red-600" x-text="bonoErrorMsg"></p>
+                    <template x-if="bonosRedimidos.length > 0">
+                        <div class="bg-amber-50 border border-amber-300 rounded p-2 space-y-1">
+                            <template x-for="(br, bIdx) in bonosRedimidos" :key="br.codigo_bono">
+                                <div class="flex items-center justify-between text-xs font-bold text-amber-900">
+                                    <span>
+                                        🎟️ <span class="font-mono" x-text="br.codigo_bono"></span>
+                                        <span class="text-gray-500 font-normal" x-text="'(Disp: ' + formatCOP(br.saldo_disponible) + ')'"></span>
+                                    </span>
+                                    <div class="flex items-center gap-2">
+                                        <span class="font-black text-amber-800" x-text="formatCOP(br.valor_redimido)"></span>
+                                        <button type="button" @click="quitarBonoRedimido(bIdx)" class="text-red-600 hover:underline font-black">&times; Quitar</button>
+                                    </div>
+                                </div>
+                            </template>
+                            <div class="flex justify-between text-xs font-black text-amber-950 border-t border-amber-200 pt-1">
+                                <span>Total Bonos Aplicados:</span>
+                                <span x-text="formatCOP(pagoBono)"></span>
+                            </div>
+                        </div>
+                    </template>
+                </div>
             </div>
 
             <!-- Desglose de Cálculo de Devuelta/Pendiente -->
@@ -528,7 +582,7 @@
             </div>
 
             <p x-show="excesoMediosElectronicos > 1" style="display:none" class="mb-3 bg-red-50 border-l-4 border-red-600 text-red-700 text-sm font-bold rounded px-3 py-2">
-                ⚠ Tarjeta / transferencia / puntos exceden el total en <span x-text="formatCOP(excesoMediosElectronicos)"></span>. Solo el efectivo puede generar devuelta.
+                ⚠ Tarjeta / transferencia / puntos / bono exceden el total en <span x-text="formatCOP(excesoMediosElectronicos)"></span>. Solo el efectivo puede generar devuelta.
             </p>
 
             <div class="flex space-x-3">
@@ -604,7 +658,7 @@
                 <!-- Vista previa -->
                 <div x-show="!cierreZLoading && cierreZPreview" class="space-y-3">
                     <!-- KPIs -->
-                    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
                         <div class="bg-blue-50 border border-blue-200 rounded p-2">
                             <p class="text-xs font-black uppercase text-blue-800">Total Ventas</p>
                             <p class="text-xl font-black font-mono tabular-nums text-blue-900" x-text="formatCOP(cierreZPreview?.resumen_ventas?.tot_general)"></p>
@@ -619,6 +673,14 @@
                             <p class="text-sm font-black uppercase text-green-800">Efectivo / Tarjetas TEF</p>
                             <p class="text-base text-gray-800">Efectivo <span class="font-mono tabular-nums text-lg font-black" x-text="formatCOP(cierreZPreview?.resumen_ventas?.pago_efectivo)"></span></p>
                             <p class="text-base text-gray-800">TEF <span class="font-mono tabular-nums text-lg font-black" x-text="formatCOP(cierreZPreview?.resumen_ventas?.pago_tarjeta)"></span> (<span x-text="cierreZPreview?.documentos_tef?.count || 0"></span> vouchers)</p>
+                        </div>
+                        <div class="bg-rose-50 border border-rose-200 rounded p-2">
+                            <p class="text-xs font-black uppercase text-rose-800">Devoluciones / NC</p>
+                            <p class="text-xl font-black font-mono tabular-nums text-rose-900" x-text="formatCOP(cierreZPreview?.notas_credito?.tot_devolucion || cierreZDevolucionesLocalesTotal)"></p>
+                            <p class="text-xs text-gray-600">
+                                <span x-text="(cierreZPreview?.notas_credito?.count ?? cierreZDevolucionesLocales.length) || 0"></span> NC ·
+                                Efec: <span class="font-bold text-rose-800" x-text="formatCOP(cierreZPreview?.notas_credito?.tot_efectivo ?? cierreZDevolucionesLocalesEfectivo)"></span>
+                            </p>
                         </div>
                         <div class="bg-yellow-50 border border-yellow-300 rounded p-2">
                             <p class="text-sm font-black uppercase text-yellow-900">Cuadre Contable Doc 1 <span class="ml-1 bg-green-600 text-white rounded px-1.5 py-0.5 text-[11px]">CUADRADO</span></p>
@@ -643,6 +705,7 @@
                         <button type="button" @click="cierreZTab = 'contabilidad'" :class="cierreZTab === 'contabilidad' ? 'bg-yellow-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'" class="px-3 py-1.5 rounded-t font-bold">Asiento Contable (<span x-text="cierreZPreview?.contabilidad_doc1?.lineas?.length || 0"></span>)</button>
                         <button type="button" @click="cierreZTab = 'inventario'" :class="cierreZTab === 'inventario' ? 'bg-yellow-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'" class="px-3 py-1.5 rounded-t font-bold">Kardex Agrupado (<span x-text="cierreZPreview?.inventario?.items_count || 0"></span>)</button>
                         <button type="button" @click="cierreZTab = 'tef'" :class="cierreZTab === 'tef' ? 'bg-yellow-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'" class="px-3 py-1.5 rounded-t font-bold">Vouchers TEF (<span x-text="cierreZPreview?.documentos_tef?.count || 0"></span>)</button>
+                        <button type="button" @click="cierreZTab = 'notas_credito'" :class="cierreZTab === 'notas_credito' ? 'bg-rose-700 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'" class="px-3 py-1.5 rounded-t font-bold">Notas Crédito / Devoluciones (<span x-text="(cierreZPreview?.notas_credito?.count ?? cierreZDevolucionesLocales.length) || 0"></span>)</button>
                     </div>
 
                     <!-- Tab: Parámetros y Caja -->
@@ -659,6 +722,7 @@
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">id_centro_costo</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="cierreZPreview?.parametros?.id_centro_costo ?? '-'"></td></tr>
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">id_vendedor</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="cierreZPreview?.parametros?.id_vendedor ?? '-'"></td></tr>
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">cod_pos_tef</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="(cierreZPreview?.parametros?.cod_pos_tef ?? '-') + ' (' + (cierreZPreview?.parametros?.id_tipo_documento_tef ?? '-') + ')'"></td></tr>
+                                    <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">cod_pos_nc</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="(cierreZPreview?.parametros?.cod_pos_nc ?? '332') + ' (' + (cierreZPreview?.parametros?.id_tipo_documento_nc ?? '332') + ')'"></td></tr>
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">id_doc_consecutivo</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="cierreZPreview?.parametros?.id_doc_consecutivo ?? '-'"></td></tr>
                                 </tbody>
                             </table>
@@ -669,10 +733,13 @@
                                 <tbody>
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">Base Apertura</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(turno.base_economica)"></td></tr>
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">Efectivo Ventas</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(cierreZPreview?.resumen_ventas?.pago_efectivo)"></td></tr>
-                                    <tr class="odd:bg-white even:bg-gray-50 text-base font-black"><td class="py-1.5 px-3 text-gray-900">Total Efectivo Esperado en Caja</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(Number(turno.base_economica || 0) + Number(cierreZPreview?.resumen_ventas?.pago_efectivo || 0))"></td></tr>
+                                    <tr class="odd:bg-white even:bg-gray-50 text-rose-700 font-semibold"><td class="py-1.5 px-3">(-) Devoluciones en Efectivo</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="'-' + formatNum(cierreZPreview?.notas_credito?.tot_efectivo ?? cierreZDevolucionesLocalesEfectivo)"></td></tr>
+                                    <tr class="odd:bg-white even:bg-gray-50 text-base font-black"><td class="py-1.5 px-3 text-gray-900">Total Efectivo Esperado en Caja</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(Number(turno.base_economica || 0) + Number(cierreZPreview?.resumen_ventas?.pago_efectivo || 0) - Number((cierreZPreview?.notas_credito?.tot_efectivo ?? cierreZDevolucionesLocalesEfectivo) || 0))"></td></tr>
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">Tarjetas TEF</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(cierreZPreview?.resumen_ventas?.pago_tarjeta)"></td></tr>
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">Transferencias</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(cierreZPreview?.resumen_ventas?.pago_transferencia)"></td></tr>
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">Puntos</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(cierreZPreview?.resumen_ventas?.pago_puntos)"></td></tr>
+                                    <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">Bonos Redimidos (Ventas)</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(cierreZPreview?.resumen_ventas?.pago_bono || 0)"></td></tr>
+                                    <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">Bonos Emitidos (Devoluciones)</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(cierreZPreview?.notas_credito?.tot_bonos ?? cierreZDevolucionesLocalesBonos)"></td></tr>
                                     <tr class="odd:bg-white even:bg-gray-50"><td class="py-1.5 px-3 text-gray-600">Descuentos</td><td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(cierreZPreview?.resumen_ventas?.tot_descuento)"></td></tr>
                                 </tbody>
                             </table>
@@ -830,6 +897,142 @@
                             </div>
                         </div>
                     </div>
+
+                    <!-- Tab: Notas Crédito / Devoluciones (SPEC-016 v2.0 - COD_NC_POS 332) -->
+                    <div x-show="cierreZTab === 'notas_credito'" class="space-y-4">
+                        <template x-if="((cierreZPreview?.notas_credito?.count ?? cierreZDevolucionesLocales.length) || 0) === 0">
+                            <p class="py-6 text-center font-bold text-gray-500">No hay Notas Crédito ni devoluciones pendientes en este turno.</p>
+                        </template>
+
+                        <template x-if="((cierreZPreview?.notas_credito?.count ?? cierreZDevolucionesLocales.length) || 0) > 0">
+                            <div class="space-y-4">
+                                <!-- 1. Devoluciones del Turno -->
+                                <div>
+                                    <p class="font-black text-base text-rose-900 mb-1">1. Devoluciones Registradas en el Turno</p>
+                                    <div class="overflow-x-auto">
+                                        <table class="w-full text-sm">
+                                            <thead class="bg-rose-100 text-rose-950">
+                                                <tr>
+                                                    <th class="py-1.5 px-3 text-left">N.º Devolución</th>
+                                                    <th class="py-1.5 px-3 text-left">Tiquete Origen</th>
+                                                    <th class="py-1.5 px-3 text-left">Causal / Destino</th>
+                                                    <th class="py-1.5 px-3 text-left">Liquidación</th>
+                                                    <th class="py-1.5 px-3 text-left">Supervisor</th>
+                                                    <th class="py-1.5 px-3 text-right">Base</th>
+                                                    <th class="py-1.5 px-3 text-right">IVA</th>
+                                                    <th class="py-1.5 px-3 text-right">Total NC</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <template x-for="(nc, nci) in (cierreZPreview?.notas_credito?.devoluciones || cierreZDevolucionesLocales)" :key="'ncdev' + nci">
+                                                    <tr class="odd:bg-white even:bg-gray-50">
+                                                        <td class="py-1.5 px-3 font-mono font-bold text-rose-900" x-text="nc.numero_devolucion"></td>
+                                                        <td class="py-1.5 px-3 font-mono" x-text="nc.sin_factura ? 'SIN FACTURA' : (nc.ticket_origen || '-')"></td>
+                                                        <td class="py-1.5 px-3">
+                                                            <span class="font-bold" x-text="nc.causal_codigo"></span>
+                                                            <span class="ml-1 text-xs px-1.5 py-0.5 rounded font-extrabold"
+                                                                  :class="nc.destino_inventario === 'AVERIAS' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'"
+                                                                  x-text="nc.destino_inventario"></span>
+                                                        </td>
+                                                        <td class="py-1.5 px-3 font-bold" x-text="nc.modo_liquidacion"></td>
+                                                        <td class="py-1.5 px-3 text-xs font-mono" x-text="nc.supervisor_username || '-'"></td>
+                                                        <td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(nc.tot_mercancia)"></td>
+                                                        <td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatNum(nc.tot_iva)"></td>
+                                                        <td class="py-1.5 px-3 text-right font-mono tabular-nums font-black text-rose-900" x-text="formatCOP(nc.tot_devolucion)"></td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+
+                                <!-- 2. Vista Previa Asiento Contable (COD_NC_POS 332) -->
+                                <div x-show="(cierreZPreview?.notas_credito?.contabilidad?.lineas?.length || 0) > 0">
+                                    <p class="font-black text-base text-gray-800 mb-1">
+                                        2. Asiento Contable Nota Crédito Consolidada (COD_POS_NC <span x-text="cierreZPreview?.parametros?.cod_pos_nc || '332'"></span>)
+                                        <span class="ml-1 rounded px-1.5 py-0.5 text-xs text-white"
+                                              :class="cierreZPreview?.notas_credito?.contabilidad?.cuadra !== false ? 'bg-green-600' : 'bg-red-600'"
+                                              x-text="cierreZPreview?.notas_credito?.contabilidad?.cuadra !== false ? 'CUADRADO' : 'DESCUADRADO'"></span>
+                                    </p>
+                                    <div class="overflow-x-auto">
+                                        <table class="w-full text-sm">
+                                            <thead class="bg-gray-200 text-gray-800">
+                                                <tr>
+                                                    <th class="py-1.5 px-3 text-left">Ítem</th>
+                                                    <th class="py-1.5 px-3 text-left">Cuenta</th>
+                                                    <th class="py-1.5 px-3 text-left">Descripción</th>
+                                                    <th class="py-1.5 px-3 text-left">C.C.</th>
+                                                    <th class="py-1.5 px-3 text-left">Campo</th>
+                                                    <th class="py-1.5 px-3 text-center">D/H</th>
+                                                    <th class="py-1.5 px-3 text-right">Débito</th>
+                                                    <th class="py-1.5 px-3 text-right">Crédito</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <template x-for="(ln, lni) in (cierreZPreview?.notas_credito?.contabilidad?.lineas || [])" :key="'ncct' + lni">
+                                                    <tr class="odd:bg-white even:bg-gray-50">
+                                                        <td class="py-1.5 px-3 font-mono tabular-nums" x-text="ln.id_item"></td>
+                                                        <td class="py-1.5 px-3 font-mono tabular-nums" x-text="ln.cod_cuenta || ln.id_cuenta"></td>
+                                                        <td class="py-1.5 px-3" x-text="ln.nom_cuenta || '-'"></td>
+                                                        <td class="py-1.5 px-3 font-mono tabular-nums" x-text="ln.cod_centro_costo || ln.id_centro_costo"></td>
+                                                        <td class="py-1.5 px-3" x-text="ln.campo"></td>
+                                                        <td class="py-1.5 px-3 text-center font-bold" x-text="ln.debe_haber"></td>
+                                                        <td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="ln.debe_haber === 'D' ? formatNum(ln.valor) : ''"></td>
+                                                        <td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="ln.debe_haber === 'H' ? formatNum(ln.valor) : ''"></td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                            <tfoot class="bg-rose-100 text-base font-black">
+                                                <tr>
+                                                    <td colspan="6" class="py-1.5 px-3 text-right">TOTALES NC</td>
+                                                    <td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatCOP(cierreZPreview?.notas_credito?.contabilidad?.sum_debito)"></td>
+                                                    <td class="py-1.5 px-3 text-right font-mono tabular-nums" x-text="formatCOP(cierreZPreview?.notas_credito?.contabilidad?.sum_credito)"></td>
+                                                </tr>
+                                            </tfoot>
+                                        </table>
+                                    </div>
+                                </div>
+
+                                <!-- 3. Entradas al Kardex por Bodega (VENTA vs AVERIAS) -->
+                                <div x-show="(cierreZPreview?.notas_credito?.inventario?.lineas?.length || 0) > 0">
+                                    <p class="font-black text-base text-gray-800 mb-1">3. Entradas al Kardex (IN_MOV_INVENTARIOS — ENTRA_SALE='E')</p>
+                                    <div class="overflow-x-auto">
+                                        <table class="w-full text-sm">
+                                            <thead class="bg-gray-200 text-gray-800">
+                                                <tr>
+                                                    <th class="py-1 px-2.5 text-left">Bodega / Destino</th>
+                                                    <th class="py-1 px-2.5 text-left">Código</th>
+                                                    <th class="py-1 px-2.5 text-left">Artículo</th>
+                                                    <th class="py-1 px-2.5 text-right">Cant. Entrada</th>
+                                                    <th class="py-1 px-2.5 text-right">Vlr. Unit. Neto</th>
+                                                    <th class="py-1 px-2.5 text-right">IVA</th>
+                                                    <th class="py-1 px-2.5 text-right">Costo Prom.</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <template x-for="(inv, invi) in (cierreZPreview?.notas_credito?.inventario?.lineas || [])" :key="'ncinv' + invi">
+                                                    <tr class="odd:bg-white even:bg-gray-50">
+                                                        <td class="py-1 px-2.5 font-mono font-bold">
+                                                            <span x-text="inv.id_bodega"></span>
+                                                            <span class="ml-1 text-xs px-1.5 py-0.5 rounded font-extrabold"
+                                                                  :class="inv.destino_inventario === 'AVERIAS' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'"
+                                                                  x-text="inv.destino_inventario || 'VENTA'"></span>
+                                                        </td>
+                                                        <td class="py-1 px-2.5 font-mono tabular-nums" x-text="inv.id_articulo"></td>
+                                                        <td class="py-1 px-2.5" x-text="inv.nom_articulo"></td>
+                                                        <td class="py-1 px-2.5 text-right font-mono tabular-nums font-bold text-emerald-700" x-text="'+' + formatNum(inv.cantidad, 3)"></td>
+                                                        <td class="py-1 px-2.5 text-right font-mono tabular-nums" x-text="formatNum(inv.vlr_unitario)"></td>
+                                                        <td class="py-1 px-2.5 text-right font-mono tabular-nums" x-text="formatNum(inv.vlr_iva)"></td>
+                                                        <td class="py-1 px-2.5 text-right font-mono tabular-nums" x-text="formatNum(inv.vlr_promedio)"></td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
                 </div>
             </div>
 
@@ -923,7 +1126,9 @@
                                 <div class="text-[10px] text-gray-600 mt-1">
                                     <p x-show="lastIssuedTicket.pago_efectivo > 0">Efectivo: <span x-text="formatCOP(lastIssuedTicket.pago_efectivo)"></span></p>
                                     <p x-show="lastIssuedTicket.pago_tarjeta > 0">Tarjeta: <span x-text="formatCOP(lastIssuedTicket.pago_tarjeta)"></span></p>
+                                    <p x-show="lastIssuedTicket.pago_transferencia > 0">Transferencia: <span x-text="formatCOP(lastIssuedTicket.pago_transferencia)"></span></p>
                                     <p x-show="lastIssuedTicket.pago_puntos > 0">Puntos: <span x-text="formatCOP(lastIssuedTicket.pago_puntos)"></span></p>
+                                    <p x-show="lastIssuedTicket.pago_bono > 0">Bono (<span x-text="lastIssuedTicket.codigo_bono_redimido"></span>): <span x-text="formatCOP(lastIssuedTicket.pago_bono)"></span></p>
                                 </div>
                             </div>
                         </template>
@@ -937,6 +1142,376 @@
 
             <div class="mt-4 border-t pt-3 flex justify-end">
                 <button @click="showReceiptModal = false" class="bg-gray-600 text-white font-bold px-4 py-2 rounded">
+                    Cerrar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 6: AUTORIZACIÓN DE SUPERVISOR / DBA (SPEC-016 v2.0) -->
+    <div x-show="showSupervisorAuthModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-70 p-4" style="display: none;">
+        <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border-4 border-rose-700">
+            <div class="flex justify-between items-center mb-2">
+                <h3 class="text-xl font-black text-gray-900">🔐 Autorización Supervisor / DBA</h3>
+                <button type="button" @click="showSupervisorAuthModal = false" class="text-gray-500 hover:text-black font-black text-2xl">&times;</button>
+            </div>
+            <p class="text-xs font-semibold text-gray-600 mb-4">
+                Las devoluciones y Notas Crédito POS requieren autenticación de un usuario con perfil <strong>SUPERVISOR</strong> o <strong>DBA</strong> de esta empresa.
+            </p>
+            <form @submit.prevent="submitSupervisorAuth()" class="space-y-3">
+                <div>
+                    <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">Correo o Usuario Supervisor:</label>
+                    <input type="text" x-model="supAuthUsername" x-ref="supUserInput" required autocomplete="off"
+                           placeholder="supervisor@empresa.com"
+                           class="w-full text-sm font-bold p-2.5 border-2 border-gray-300 rounded-lg focus:border-rose-600 focus:outline-none">
+                </div>
+                <div>
+                    <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">Clave / PIN:</label>
+                    <input type="password" x-model="supAuthPin" required autocomplete="off"
+                           placeholder="••••••••"
+                           class="w-full text-sm font-bold p-2.5 border-2 border-gray-300 rounded-lg focus:border-rose-600 focus:outline-none">
+                </div>
+                <p x-show="supAuthError" style="display:none" class="text-xs font-bold text-red-600 bg-red-50 border border-red-200 rounded p-2" x-text="supAuthError"></p>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="showSupervisorAuthModal = false"
+                            class="px-4 py-2 rounded bg-gray-500 hover:bg-gray-600 text-white text-sm font-bold">Cancelar</button>
+                    <button type="submit" :disabled="supAuthLoading"
+                            class="px-5 py-2 rounded bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white text-sm font-black">
+                        <span x-text="supAuthLoading ? 'Validando...' : 'Autorizar Devolución'"></span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL 7: DEVOLUCIÓN / NOTA CRÉDITO POS (SPEC-016 v2.0) -->
+    <div x-show="showDevolucionModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-70 p-4" style="display: none;">
+        <div class="w-[96vw] max-w-5xl max-h-[92vh] flex flex-col bg-white rounded-xl shadow-2xl border-4 border-rose-700 overflow-hidden">
+            <!-- Cabecera -->
+            <div class="bg-rose-50 px-4 py-3 flex items-center justify-between border-b border-rose-200 shrink-0">
+                <div>
+                    <h3 class="text-xl font-black text-rose-950">↩ Devolución de Mercancía / Nota Crédito POS</h3>
+                    <p class="text-xs font-bold text-gray-600">
+                        Caja <span x-text="turno.caja_id || '-'"></span> · Turno #<span x-text="turno.id_turno || '-'"></span> ·
+                        Autorizado por: <span class="text-rose-800 font-black" x-text="devSupervisorUsername + ' (' + devSupervisorRol + ')'"></span>
+                    </p>
+                </div>
+                <button type="button" @click="if (!devGuardando) showDevolucionModal = false" class="text-3xl leading-none font-black text-gray-500 hover:text-gray-900">&times;</button>
+            </div>
+
+            <!-- Cuerpo con scroll -->
+            <div class="overflow-y-auto flex-1 p-4 space-y-4 text-sm">
+                <!-- Selector de Modalidad (Pestaña A: Con Tiquete / Pestaña B: Sin Tiquete) -->
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                    <div class="flex gap-2">
+                        <button type="button" @click="cambiarModoDevolucion(false)"
+                                :class="!devSinFactura ? 'bg-rose-700 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
+                                class="px-3.5 py-1.5 rounded-lg font-black text-xs uppercase">
+                            🧾 Pestaña A — Con Tiquete / Cliente
+                        </button>
+                        <button type="button" x-show="politicaDevoluciones.pos_permite_dev_sin_factura === 'S'"
+                                @click="cambiarModoDevolucion(true)"
+                                :class="devSinFactura ? 'bg-amber-600 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'"
+                                class="px-3.5 py-1.5 rounded-lg font-black text-xs uppercase">
+                            🏷️ Pestaña B — Sin Tiquete (Almacén de Cadena)
+                        </button>
+                    </div>
+                    <span class="text-xs font-bold text-gray-500">
+                        Plazo máx: <span class="font-black text-gray-800" x-text="politicaDevoluciones.pos_dias_max_devolucion"></span> días ·
+                        Tope efectivo: <span class="font-black text-gray-800" x-text="formatCOP(politicaDevoluciones.pos_tope_dev_efectivo)"></span>
+                    </span>
+                </div>
+
+                <!-- PESTAÑA A: BÚSQUEDA DE TIQUETE O CLIENTE -->
+                <div x-show="!devSinFactura" class="bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-2">
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                        <div class="md:col-span-5">
+                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">N.º de Tiquete (Ej: CJ01-10):</label>
+                            <input type="text" x-model="devTicketQuery" @keydown.enter.prevent="buscarTicketDevolucion()"
+                                   placeholder="Escanee o digite el número de tiquete..."
+                                   class="w-full text-sm font-mono font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none">
+                        </div>
+                        <div class="md:col-span-5">
+                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">O Buscar por Cédula / NIT Cliente:</label>
+                            <input type="text" x-model="devClienteQuery" @keydown.enter.prevent="buscarTicketsClienteDevolucion()"
+                                   placeholder="Cédula o nombre del cliente..."
+                                   class="w-full text-sm font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none">
+                        </div>
+                        <div class="md:col-span-2 flex gap-1">
+                            <button type="button" @click="devTicketQuery.trim() ? buscarTicketDevolucion() : buscarTicketsClienteDevolucion()"
+                                    :disabled="devBuscando"
+                                    class="w-full bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-black py-2 px-3 rounded text-xs uppercase">
+                                <span x-text="devBuscando ? '...' : '🔍 Buscar'"></span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Lista de tiquetes recientes del cliente -->
+                    <template x-if="devClienteTickets.length > 0">
+                        <div class="border border-gray-300 rounded bg-white max-h-40 overflow-y-auto divide-y">
+                            <template x-for="tk in devClienteTickets" :key="tk.ticket_id">
+                                <button type="button" @click="seleccionarTicketDeLista(tk.ticket_id)"
+                                        class="w-full text-left px-3 py-1.5 hover:bg-rose-50 flex items-center justify-between text-xs">
+                                    <span>
+                                        <span class="font-mono font-black text-rose-800" x-text="tk.ticket_id"></span> ·
+                                        <span class="text-gray-600" x-text="tk.fch_ticket"></span> ·
+                                        <span class="font-semibold" x-text="tk.nom_tercero"></span>
+                                    </span>
+                                    <span class="font-mono font-black text-gray-900" x-text="formatCOP(tk.tot_ticket)"></span>
+                                </button>
+                            </template>
+                        </div>
+                    </template>
+
+                    <!-- Resumen del tiquete cargado -->
+                    <template x-if="devTicketActual">
+                        <div class="bg-white border border-rose-200 rounded p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div>
+                                <span class="font-black text-rose-900">Tiquete: <span class="font-mono" x-text="devTicketActual.ticket_id"></span></span> ·
+                                <span class="text-gray-600" x-text="devTicketActual.fch_ticket"></span> ·
+                                <span class="font-bold text-gray-800" x-text="devTicketActual.id_tercero + ' - ' + devTicketActual.nom_tercero"></span>
+                            </div>
+                            <div class="font-bold text-gray-700">
+                                Total Factura: <span class="font-black text-gray-900" x-text="formatCOP(devTicketActual.tot_ticket)"></span>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- PESTAÑA B: DEVOLUCIÓN SIN TIQUETE (ALMACÉN DE CADENA) -->
+                <div x-show="devSinFactura" class="bg-amber-50 border border-amber-300 rounded-lg p-3 space-y-2">
+                    <div class="flex items-center justify-between text-xs font-bold text-amber-900">
+                        <span>⚠️ Modalidad Sin Tiquete: valora al menor precio histórico vendido y liquida obligatoriamente mediante Bono de Compra.</span>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+                        <div class="md:col-span-8">
+                            <label class="block text-xs font-extrabold text-amber-950 uppercase mb-1">Escanear / Buscar Producto (EAN, Referencia o Código):</label>
+                            <input type="text" x-model="devArticuloLibreQuery" @keydown.enter.prevent="buscarArticuloLibreDevolucion()"
+                                   placeholder="Digite código de barras, referencia o nombre y presione Enter..."
+                                   class="w-full text-sm font-bold p-2 border-2 border-amber-400 rounded focus:border-amber-700 focus:outline-none bg-white">
+                        </div>
+                        <div class="md:col-span-4">
+                            <button type="button" @click="buscarArticuloLibreDevolucion()" :disabled="devBuscando"
+                                    class="w-full bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-black py-2 px-3 rounded text-xs uppercase">
+                                <span x-text="devBuscando ? 'Consultando...' : '+ Agregar Artículo a Devolver'"></span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <p x-show="devError" style="display:none" class="bg-red-50 border-l-4 border-red-600 text-red-800 text-xs font-bold p-2.5 rounded" x-text="devError"></p>
+
+                <!-- TABLA DE ÍTEMS A DEVOLVER -->
+                <div x-show="devItems.length > 0" class="border border-gray-200 rounded-lg overflow-hidden">
+                    <div class="overflow-x-auto max-h-64">
+                        <table class="w-full text-xs">
+                            <thead class="bg-gray-200 text-gray-800 uppercase">
+                                <tr>
+                                    <th class="py-2 px-2.5 text-left">Código</th>
+                                    <th class="py-2 px-2.5 text-left">Artículo</th>
+                                    <th class="py-2 px-2.5 text-right" x-show="!devSinFactura">Facturada</th>
+                                    <th class="py-2 px-2.5 text-right" x-show="!devSinFactura">Ya Devuelta</th>
+                                    <th class="py-2 px-2.5 text-right" x-show="!devSinFactura">Disponible</th>
+                                    <th class="py-2 px-2.5 text-right">Cant. a Devolver</th>
+                                    <th class="py-2 px-2.5 text-right">Precio Neto</th>
+                                    <th class="py-2 px-2.5 text-right">IVA %</th>
+                                    <th class="py-2 px-2.5 text-right">Total Línea</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-200">
+                                <template x-for="(it, idx) in devItems" :key="idx">
+                                    <tr :class="Number(it.cantidad_a_devolver || 0) > 0 ? 'bg-rose-50/70 font-semibold' : 'bg-white'">
+                                        <td class="py-1.5 px-2.5 font-mono" x-text="it.cod_articulo || it.id_articulo"></td>
+                                        <td class="py-1.5 px-2.5" x-text="it.descripcion"></td>
+                                        <td class="py-1.5 px-2.5 text-right font-mono" x-show="!devSinFactura" x-text="fmtQty(it.cantidad_facturada)"></td>
+                                        <td class="py-1.5 px-2.5 text-right font-mono text-gray-500" x-show="!devSinFactura" x-text="fmtQty(it.cantidad_ya_devuelta)"></td>
+                                        <td class="py-1.5 px-2.5 text-right font-mono font-bold text-blue-800" x-show="!devSinFactura" x-text="fmtQty(it.cantidad_disponible)"></td>
+                                        <td class="py-1.5 px-2.5 text-right">
+                                            <input type="number" step="0.001" min="0"
+                                                   :max="devSinFactura ? 9999 : it.cantidad_disponible"
+                                                   :disabled="!devSinFactura && Number(it.cantidad_disponible || 0) <= 0"
+                                                   x-model.number="it.cantidad_a_devolver"
+                                                   @input="normalizarCantidadDevolucion(idx)"
+                                                   class="w-24 text-right font-mono font-black text-sm p-1 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none">
+                                        </td>
+                                        <td class="py-1.5 px-2.5 text-right font-mono" x-text="formatCOP(it.precio_unitario_neto)"></td>
+                                        <td class="py-1.5 px-2.5 text-right font-mono" x-text="Number(it.porcentaje_iva || 0) + '%'"></td>
+                                        <td class="py-1.5 px-2.5 text-right font-mono font-black text-rose-900" x-text="formatCOP(calcularTotalLineaDev(it))"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- CAUSAL, OBSERVACIÓN Y LIQUIDACIÓN FINANCIERA -->
+                <div x-show="devItems.length > 0" class="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 p-3.5 rounded-lg border border-gray-200">
+                    <div class="space-y-2.5">
+                        <div>
+                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">Causal de Devolución (Determina Bodega Destino):</label>
+                            <select x-model="devCausal" class="w-full text-sm font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none bg-white">
+                                <option value="CAMBIO_CLIENTE">CAMBIO_CLIENTE — Cambio de referencia / arrepentimiento (Bodega Venta)</option>
+                                <option value="ERROR_COBRO">ERROR_COBRO — Error de digitación / doble escaneo (Bodega Venta)</option>
+                                <option value="DEFECTO_FABRICA">DEFECTO_FABRICA — Producto defectuoso / garantía (Bodega Averías)</option>
+                                <option value="AVERIA_VENCIDO">AVERIA_VENCIDO — Empaque roto / producto vencido (Bodega Averías)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">
+                                Observación Justificativa (Obligatorio, mín. 10 caracteres):
+                            </label>
+                            <textarea x-model="devObservacion" rows="2" placeholder="Describa el motivo detallado de la devolución..."
+                                      class="w-full text-sm p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none"></textarea>
+                        </div>
+                    </div>
+
+                    <div class="space-y-2.5">
+                        <div>
+                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">Modo de Liquidación Financiera:</label>
+                            <div class="grid grid-cols-2 gap-2">
+                                <label class="flex items-center gap-2 p-2.5 rounded border-2 cursor-pointer"
+                                       :class="[
+                                           devModoLiquidacion === 'EFECTIVO' ? 'border-green-600 bg-green-50' : 'border-gray-300 bg-white',
+                                           !puedeLiquidarEfectivo ? 'opacity-40 cursor-not-allowed' : ''
+                                       ]">
+                                    <input type="radio" value="EFECTIVO" x-model="devModoLiquidacion" :disabled="!puedeLiquidarEfectivo">
+                                    <div>
+                                        <p class="text-xs font-black text-gray-900">💵 EFECTIVO EN GAVETA</p>
+                                        <p class="text-[10px] text-gray-500" x-text="'Máx ' + formatCOP(politicaDevoluciones.pos_tope_dev_efectivo)"></p>
+                                    </div>
+                                </label>
+                                <label class="flex items-center gap-2 p-2.5 rounded border-2 cursor-pointer"
+                                       :class="[
+                                           devModoLiquidacion === 'BONO' ? 'border-amber-600 bg-amber-50' : 'border-gray-300 bg-white',
+                                           !puedeLiquidarBono ? 'opacity-40 cursor-not-allowed' : ''
+                                       ]">
+                                    <input type="radio" value="BONO" x-model="devModoLiquidacion" :disabled="!puedeLiquidarBono">
+                                    <div>
+                                        <p class="text-xs font-black text-gray-900">🎟️ BONO DE COMPRA</p>
+                                        <p class="text-[10px] text-gray-500" x-text="'Vigencia ' + politicaDevoluciones.pos_dias_vigencia_bono + ' días'"></p>
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-extrabold text-gray-700 uppercase mb-1">
+                                Cédula / NIT del Cliente <span x-show="devSinFactura" class="text-red-600">(Obligatorio sin factura)</span>:
+                            </label>
+                            <input type="text" x-model="devIdTerceroCliente" placeholder="Ej: 1020304050"
+                                   class="w-full text-sm font-mono font-bold p-2 border-2 border-gray-300 rounded focus:border-rose-600 focus:outline-none bg-white">
+                        </div>
+
+                        <!-- Resumen de Totales a Acreditar -->
+                        <div class="bg-gray-900 text-white rounded-lg p-3 space-y-1">
+                            <div class="flex justify-between text-xs text-gray-300">
+                                <span>Base Mercancía:</span>
+                                <span class="font-mono" x-text="formatCOP(devTotales.mercancia)"></span>
+                            </div>
+                            <div class="flex justify-between text-xs text-gray-300">
+                                <span>IVA + Impoconsumo:</span>
+                                <span class="font-mono" x-text="formatCOP(devTotales.iva + devTotales.inc)"></span>
+                            </div>
+                            <div class="flex justify-between text-base font-black text-rose-400 border-t border-gray-700 pt-1">
+                                <span>TOTAL A DEVOLVER:</span>
+                                <span class="font-mono" x-text="formatCOP(devTotales.total)"></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Pie fijo -->
+            <div class="bg-gray-100 px-4 py-3 flex items-center justify-between gap-2 border-t shrink-0">
+                <button type="button" @click="showDevolucionModal = false" :disabled="devGuardando"
+                        class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded">
+                    Cancelar
+                </button>
+                <button type="button" @click="confirmarDevolucionPOS()"
+                        :disabled="devGuardando || devTotales.total <= 0"
+                        class="bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-black py-2.5 px-6 rounded-lg shadow-lg text-sm uppercase">
+                    <span x-text="devGuardando ? 'Procesando Nota Crédito...' : '✅ Confirmar Nota Crédito (' + formatCOP(devTotales.total) + ')'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL 8: COMPROBANTE TÉRMICO NOTA CRÉDITO POS + BONO DE COMPRA (80MM) -->
+    <div x-show="showDevolucionReceiptModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-70 p-4" style="display: none;">
+        <div class="bg-white rounded-xl shadow-2xl max-w-lg w-full p-6 border-4 border-rose-700 max-h-[92vh] overflow-y-auto">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="text-xl font-black text-gray-900">🧾 Nota Crédito POS Emitida</h3>
+                <button type="button" @click="showDevolucionReceiptModal = false" class="text-gray-500 hover:text-black font-black text-2xl">&times;</button>
+            </div>
+
+            <div id="thermal-nc-print-area" class="border-2 border-dashed border-gray-400 p-4 bg-gray-50 rounded font-mono text-xs text-gray-900 space-y-2">
+                <template x-if="lastIssuedDevolucion">
+                    <div>
+                        <div class="text-center font-bold border-b pb-2 mb-2">
+                            <p class="text-sm uppercase">{{ request.session.nom_empresa|default:'NORTH COMERCIAL S.A.S.' }}</p>
+                            <p class="text-xs font-black">NOTA CRÉDITO / DEVOLUCIÓN POS</p>
+                            <p class="text-[11px]">N.º: <span x-text="lastIssuedDevolucion.numero_devolucion"></span></p>
+                        </div>
+                        <p>Fecha: <span x-text="lastIssuedDevolucion.fecha_devolucion"></span></p>
+                        <p>Caja: <span x-text="lastIssuedDevolucion.caja_id"></span> · Turno #<span x-text="lastIssuedDevolucion.turno_id"></span></p>
+                        <p>Tiquete Origen: <span class="font-bold" x-text="lastIssuedDevolucion.sin_factura ? 'SIN FACTURA' : lastIssuedDevolucion.ticket_origen"></span></p>
+                        <p>Cliente: <span x-text="lastIssuedDevolucion.id_tercero_cliente || '222222222222'"></span></p>
+                        <p>Causal: <span x-text="lastIssuedDevolucion.causal_codigo + ' (' + lastIssuedDevolucion.destino_inventario + ')'"></span></p>
+                        <p>Autorizó: <span x-text="lastIssuedDevolucion.supervisor_username"></span></p>
+                        <p class="border-b my-1.5"></p>
+                        <div class="space-y-1">
+                            <template x-for="(dit, dix) in lastIssuedDevolucion.items" :key="dix">
+                                <div class="flex justify-between text-[11px]">
+                                    <span x-text="fmtQty(dit.cantidad_devuelta) + 'x ' + dit.descripcion"></span>
+                                    <span x-text="formatCOP(dit.total_linea)"></span>
+                                </div>
+                            </template>
+                        </div>
+                        <p class="border-b my-1.5"></p>
+                        <div class="flex justify-between text-[11px]">
+                            <span>BASE MERCANCÍA:</span>
+                            <span x-text="formatCOP(lastIssuedDevolucion.tot_mercancia)"></span>
+                        </div>
+                        <div class="flex justify-between text-[11px]">
+                            <span>IVA / INC:</span>
+                            <span x-text="formatCOP((lastIssuedDevolucion.tot_iva || 0) + (lastIssuedDevolucion.tot_impoconsumo || 0))"></span>
+                        </div>
+                        <div class="flex justify-between font-black text-sm border-t pt-1 mt-1">
+                            <span>TOTAL ACREDITADO:</span>
+                            <span x-text="formatCOP(lastIssuedDevolucion.tot_devolucion)"></span>
+                        </div>
+                        <p class="text-[11px] font-bold mt-1">
+                            LIQUIDACIÓN: <span x-text="lastIssuedDevolucion.modo_liquidacion"></span>
+                        </p>
+                        <p class="text-[10px] text-gray-600 mt-1">Obs: <span x-text="lastIssuedDevolucion.observacion"></span></p>
+
+                        <!-- TIRILLA INDEPENDIENTE DEL BONO DE COMPRA (SI APLICA) -->
+                        <template x-if="lastIssuedBono">
+                            <div class="thermal-page-break mt-4 pt-3 border-t-2 border-dashed border-gray-800 text-center space-y-1">
+                                <p class="text-sm font-black uppercase">🎟️ BONO DE COMPRA AL PORTADOR / CLIENTE</p>
+                                <p class="text-[11px] font-bold">{{ request.session.nom_empresa|default:'NORTH COMERCIAL S.A.S.' }}</p>
+                                <div class="my-2 py-2 px-1 bg-white border border-black rounded">
+                                    <!-- Representación visual de código de barras en tirilla 80mm -->
+                                    <p class="font-mono text-base tracking-[0.2em] font-black leading-none select-none">||| || |||| | ||| || |||| |||</p>
+                                    <p class="font-mono text-sm font-black mt-1" x-text="lastIssuedBono.codigo_bono"></p>
+                                </div>
+                                <p class="text-base font-black">VALOR BONO: <span x-text="formatCOP(lastIssuedBono.valor_inicial)"></span></p>
+                                <p class="text-[11px]">Beneficiario: <span class="font-bold" x-text="lastIssuedBono.id_tercero || 'PORTADOR'"></span></p>
+                                <p class="text-[11px]">Emisión: <span x-text="lastIssuedBono.fecha_emision"></span></p>
+                                <p class="text-[11px] font-bold">Vence: <span x-text="lastIssuedBono.fecha_vencimiento"></span></p>
+                                <p class="text-[10px] font-mono">Cód. Seguridad: <span class="font-bold" x-text="lastIssuedBono.codigo_seguridad"></span></p>
+                                <p class="text-[10px] mt-1">Presente este bono en caja para redimirlo parcial o totalmente antes de su vencimiento.</p>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+            </div>
+
+            <div class="mt-4 flex justify-between gap-2">
+                <button type="button" @click="window.print()" class="btn-pos-primary flex-1 py-2.5 text-sm">
+                    🖨️ Imprimir Tirilla NC <span x-show="lastIssuedBono">+ Bono</span>
+                </button>
+                <button type="button" @click="showDevolucionReceiptModal = false" class="bg-gray-600 text-white font-bold px-4 py-2.5 rounded text-sm">
                     Cerrar
                 </button>
             </div>
@@ -1057,6 +1632,51 @@ function posApp() {
         _toastTimer: null,
         pagoTransferencia: 0,
         pagoPuntos: 0,
+        pagoBono: 0,
+        bonoCodigoInput: '',
+        bonoValidando: false,
+        bonoErrorMsg: '',
+        bonosRedimidos: [],
+
+        // SPEC-016 v2.0: Devoluciones POS, Notas Crédito y Bonos
+        sesionTokenEmpresa: '{{ request.session.token_empresa|default:""|escapejs }}',
+        sesionUsuarioRol: '{{ request.session.usuario_rol|default:request.session.pos_user.rol|default:"CAJERO"|escapejs }}'.toUpperCase(),
+        sesionUsuarioEmail: '{{ request.session.pos_user.email|default:request.session.usuario_nombre|default:"cajero"|escapejs }}',
+        politicaDevoluciones: {
+            pos_modo_devolucion: 'AMBOS',
+            pos_permite_dev_sin_factura: 'S',
+            pos_tope_dev_efectivo: 200000,
+            pos_dias_max_devolucion: 30,
+            pos_dias_vigencia_bono: 90
+        },
+        showSupervisorAuthModal: false,
+        supAuthUsername: '',
+        supAuthPin: '',
+        supAuthError: '',
+        supAuthLoading: false,
+        showDevolucionModal: false,
+        showDevolucionReceiptModal: false,
+        devSupervisorUsername: '',
+        devSupervisorRol: '',
+        devSupervisorPin: '',
+        devSupervisorOfflineHash: '',
+        devSinFactura: false,
+        devTicketQuery: '',
+        devClienteQuery: '',
+        devClienteTickets: [],
+        devTicketActual: null,
+        devArticuloLibreQuery: '',
+        devItems: [],
+        devCausal: 'CAMBIO_CLIENTE',
+        devObservacion: '',
+        devModoLiquidacion: 'BONO',
+        devIdTerceroCliente: '',
+        devBuscando: false,
+        devGuardando: false,
+        devError: '',
+        lastIssuedDevolucion: null,
+        lastIssuedBono: null,
+        cierreZDevolucionesLocales: [],
 
         actualizarReloj() {
             const d = new Date();
@@ -1132,6 +1752,17 @@ function posApp() {
 
             this.turno = turno;
             this.numeracion = numeracion;
+            if (data.politica_devoluciones) {
+                this.politicaDevoluciones = {
+                    ...this.politicaDevoluciones,
+                    ...data.politica_devoluciones
+                };
+            } else if (saved && saved.politica_devoluciones) {
+                this.politicaDevoluciones = {
+                    ...this.politicaDevoluciones,
+                    ...saved.politica_devoluciones
+                };
+            }
             await this.guardarTurnoLocal();
         },
 
@@ -1140,7 +1771,8 @@ function posApp() {
                 await window.posDB.saveShift({
                     caja_id: this.turno.caja_id,
                     turno: this.turno,
-                    numeracion: this.numeracion
+                    numeracion: this.numeracion,
+                    politica_devoluciones: this.politicaDevoluciones
                 });
             } catch (e) {
                 console.error('[POS] No fue posible guardar el turno en IndexedDB:', e);
@@ -1167,6 +1799,12 @@ function posApp() {
                     if (saved && saved.turno) {
                         this.turno = { ...saved.turno };
                         this.numeracion = saved.numeracion || null;
+                        if (saved.politica_devoluciones) {
+                            this.politicaDevoluciones = {
+                                ...this.politicaDevoluciones,
+                                ...saved.politica_devoluciones
+                            };
+                        }
                     }
                 } catch (e2) {
                     console.error('[POS] No fue posible restaurar el turno desde IndexedDB:', e2);
@@ -1736,12 +2374,12 @@ function posApp() {
         },
 
         get totalPagado() {
-            return (Number(this.pagoEfectivo) || 0) + (Number(this.pagoTarjeta) || 0) + (Number(this.pagoTransferencia) || 0) + (Number(this.pagoPuntos) || 0);
+            return (Number(this.pagoEfectivo) || 0) + (Number(this.pagoTarjeta) || 0) + (Number(this.pagoTransferencia) || 0) + (Number(this.pagoPuntos) || 0) + (Number(this.pagoBono) || 0);
         },
 
-        // Medios no efectivo (tarjeta + transferencia + puntos): no generan devuelta
+        // Medios no efectivo (tarjeta + transferencia + puntos + bono): no generan devuelta
         get totalNoEfectivo() {
-            return (Number(this.pagoTarjeta) || 0) + (Number(this.pagoTransferencia) || 0) + (Number(this.pagoPuntos) || 0);
+            return (Number(this.pagoTarjeta) || 0) + (Number(this.pagoTransferencia) || 0) + (Number(this.pagoPuntos) || 0) + (Number(this.pagoBono) || 0);
         },
 
         // Valor que los medios electrónicos superan al total del ticket (no se puede devolver cambio en electrónico)
@@ -1764,6 +2402,10 @@ function posApp() {
             this.pagoEfectivo = '';   // sin valor por defecto: el cajero digita lo recibido
             this.pagoTarjeta = 0;
             this.pagoTransferencia = 0;
+            this.pagoBono = 0;
+            this.bonoCodigoInput = '';
+            this.bonoErrorMsg = '';
+            this.bonosRedimidos = [];
             this.resetTef();
             this.showPaymentModal = true;
             this.fetchPuntosSaldo();
@@ -1772,7 +2414,7 @@ function posApp() {
 
         // Botón "Exacto": efectivo = lo que falta por cubrir (sin contar efectivo ya digitado)
         setEfectivoExacto() {
-            const otros = (Number(this.pagoTarjeta) || 0) + (Number(this.pagoTransferencia) || 0) + (Number(this.pagoPuntos) || 0);
+            const otros = (Number(this.pagoTarjeta) || 0) + (Number(this.pagoTransferencia) || 0) + (Number(this.pagoPuntos) || 0) + (Number(this.pagoBono) || 0);
             this.pagoEfectivo = Math.max(0, this.totTicket - otros);
         },
 
@@ -1784,9 +2426,95 @@ function posApp() {
         // Tarjeta vacía/0: se prellena con el saldo pendiente (total - efectivo recibido y demás medios ya digitados)
         prefillTarjeta() {
             if ((Number(this.pagoTarjeta) || 0) > 0) return;
-            const otros = (Number(this.pagoEfectivo) || 0) + (Number(this.pagoTransferencia) || 0) + (Number(this.pagoPuntos) || 0);
+            const otros = (Number(this.pagoEfectivo) || 0) + (Number(this.pagoTransferencia) || 0) + (Number(this.pagoPuntos) || 0) + (Number(this.pagoBono) || 0);
             const saldo = Math.max(0, this.totTicket - otros);
             if (saldo > 0) this.pagoTarjeta = saldo;
+        },
+
+        // --- Redención de Bonos en Modal de Cobro (F8) ---
+        async validarYAplicarBono() {
+            const codigo = String(this.bonoCodigoInput || '').trim().toUpperCase();
+            this.bonoErrorMsg = '';
+            if (!codigo) return;
+
+            if (this.bonosRedimidos.some(b => b.codigo_bono === codigo)) {
+                this.bonoErrorMsg = `El bono ${codigo} ya está aplicado en este cobro.`;
+                return;
+            }
+
+            const faltanteAntesDeEfectivo = Math.max(
+                0,
+                this.totTicket - ((Number(this.pagoTarjeta) || 0) + (Number(this.pagoTransferencia) || 0) + (Number(this.pagoPuntos) || 0) + (Number(this.pagoBono) || 0))
+            );
+            if (faltanteAntesDeEfectivo <= 0) {
+                this.bonoErrorMsg = 'El total del tiquete ya está cubierto por otros medios no efectivo.';
+                return;
+            }
+
+            this.bonoValidando = true;
+            let bonoInfo = null;
+            try {
+                // Regla de Visibilidad Multi-Caja (Red Primero): consultar primero al servidor central
+                if (this.isOnline) {
+                    const res = await fetch(`/pos/api/bonos/validar/?codigo=${encodeURIComponent(codigo)}`);
+                    const data = await res.json();
+                    if (res.ok && data.ok && data.bono) {
+                        bonoInfo = data.bono;
+                        await window.posDB.saveBonoLocal(bonoInfo);
+                    } else {
+                        this.bonoErrorMsg = data.message || `El bono ${codigo} no es válido.`;
+                        return;
+                    }
+                } else {
+                    throw new Error('OFFLINE_FALLBACK');
+                }
+            } catch (err) {
+                // Fallback a IndexedDB únicamente si falla la petición de red o está sin red
+                const localBono = await window.posDB.getBonoLocal(codigo);
+                if (!localBono) {
+                    this.bonoErrorMsg = `Sin conexión y el bono ${codigo} no se encuentra en la memoria local de esta caja.`;
+                    return;
+                }
+                if (localBono.fecha_vencimiento && this.hoyISO() > String(localBono.fecha_vencimiento)) {
+                    this.bonoErrorMsg = `El bono ${codigo} venció el ${localBono.fecha_vencimiento}.`;
+                    return;
+                }
+                if (!['ACTIVO', 'REDIMIDO_PARCIAL'].includes(String(localBono.estado || '').toUpperCase()) || Number(localBono.saldo_disponible || 0) <= 0) {
+                    this.bonoErrorMsg = `El bono ${codigo} no tiene saldo disponible (estado: ${localBono.estado}).`;
+                    return;
+                }
+                bonoInfo = localBono;
+            } finally {
+                this.bonoValidando = false;
+            }
+
+            if (!bonoInfo) return;
+            const saldoBono = Math.round(Number(bonoInfo.saldo_disponible || 0));
+            const montoAplicar = Math.min(saldoBono, faltanteAntesDeEfectivo);
+            if (montoAplicar <= 0) {
+                this.bonoErrorMsg = `No hay monto aplicable para el bono ${codigo}.`;
+                return;
+            }
+
+            this.bonosRedimidos.push({
+                codigo_bono: bonoInfo.codigo_bono,
+                saldo_disponible: saldoBono,
+                valor_redimido: montoAplicar
+            });
+            this.recalcularTotalBonosRedimidos();
+            this.bonoCodigoInput = '';
+            // Si el efectivo digitado superaba lo que faltaba, o estaba vacío, ajustamos si procede
+            this.notificar(`Bono ${bonoInfo.codigo_bono} aplicado por ${this.formatCOP(montoAplicar)}`);
+        },
+
+        quitarBonoRedimido(idx) {
+            this.bonosRedimidos.splice(idx, 1);
+            this.recalcularTotalBonosRedimidos();
+            this.bonoErrorMsg = '';
+        },
+
+        recalcularTotalBonosRedimidos() {
+            this.pagoBono = this.bonosRedimidos.reduce((acc, b) => acc + (Number(b.valor_redimido) || 0), 0);
         },
 
         // ---------------- Teclas de función y navegación sin mouse ----------------
@@ -1812,7 +2540,8 @@ function posApp() {
 
         get hayModalAbierto() {
             return this.showAperturaModal || this.showClienteModal || this.showPaymentModal ||
-                   this.showCierreZModal || this.showReceiptModal || this.showFkeysModal;
+                   this.showCierreZModal || this.showReceiptModal || this.showFkeysModal ||
+                   this.showSupervisorAuthModal || this.showDevolucionModal || this.showDevolucionReceiptModal;
         },
 
         notificar(msg) {
@@ -1952,7 +2681,8 @@ function posApp() {
         },
 
         manejarFkey(tecla) {
-            if (this.showFkeysModal || this.showAperturaModal || this.showCierreZModal || this.showReceiptModal) return;
+            if (this.showFkeysModal || this.showAperturaModal || this.showCierreZModal || this.showReceiptModal ||
+                this.showSupervisorAuthModal || this.showDevolucionModal || this.showDevolucionReceiptModal) return;
             const accion = this.FKEY_ACCIONES.find(a => this.fkeys[a.id] === tecla);
             if (!accion) return;
             if (this.showPaymentModal && !['datafono', 'efectivo_exacto'].includes(accion.id)) return;
@@ -1968,6 +2698,9 @@ function posApp() {
             else if (this.showPaymentModal) { this.showPaymentModal = false; }
             else if (this.showClienteModal) { this.showClienteModal = false; }
             else if (this.showReceiptModal) { this.showReceiptModal = false; }
+            else if (this.showSupervisorAuthModal) { this.showSupervisorAuthModal = false; }
+            else if (this.showDevolucionReceiptModal) { this.showDevolucionReceiptModal = false; }
+            else if (this.showDevolucionModal) { if (this.devGuardando) return true; this.showDevolucionModal = false; }
             else if (this.showCierreZModal) { if (this.cierreZExecuting) return true; this.showCierreZModal = false; }
             else return false;
             this.focusBuscador();
@@ -2183,6 +2916,8 @@ function posApp() {
             this.confirmandoPago = true;
             try {
             const tefActivo = (Number(this.pagoTarjeta) || 0) > 0;
+            const bonosAplicados = JSON.parse(JSON.stringify(this.bonosRedimidos || []));
+            const codigoBonoStr = bonosAplicados.map(b => b.codigo_bono).join(',');
             const ticket = {
                 ticket_id: ticketId,
                 consecutivo_num: consecutivoNum,
@@ -2198,6 +2933,9 @@ function posApp() {
                 pago_tarjeta: Number(this.pagoTarjeta) || 0,
                 pago_transferencia: Number(this.pagoTransferencia) || 0,
                 pago_puntos: Number(this.pagoPuntos) || 0,
+                pago_bono: Number(this.pagoBono) || 0,
+                codigo_bono_redimido: codigoBonoStr,
+                bonos_redimidos: bonosAplicados,
                 // Datáfono TEF (solo con pago por tarjeta)
                 tef_aprobacion: tefActivo ? String(this.tefAprobacion || '').trim() : '',
                 tef_franquicia: tefActivo ? String(this.tefFranquicia || '').trim() : '',
@@ -2211,6 +2949,13 @@ function posApp() {
             };
 
             await window.posDB.saveTicket(ticket);
+            for (const br of bonosAplicados) {
+                try {
+                    await window.posDB.descontarSaldoBonoLocal(br.codigo_bono, br.valor_redimido);
+                } catch (eBono) {
+                    console.warn('[POS] No se pudo actualizar bono local:', eBono);
+                }
+            }
             this.lastIssuedTicket = ticket;
 
             // El consecutivo solo avanza una vez guardado el ticket local.
@@ -2225,6 +2970,10 @@ function posApp() {
             this.descuentoPromocion = 0;
             this.promocionesAplicadas = [];
             this.pagoPuntos = 0;
+            this.pagoBono = 0;
+            this.bonoCodigoInput = '';
+            this.bonoErrorMsg = '';
+            this.bonosRedimidos = [];
             this.pagoEfectivo = '';
             this.pagoTarjeta = 0;
             this.pagoTransferencia = 0;
@@ -2315,29 +3064,638 @@ function posApp() {
 
         async updateUnsyncedCount() {
             const unsynced = await window.posDB.getUnsyncedTickets();
-            this.unsyncedCount = unsynced.length;
+            let unsyncedDevs = [];
+            try { unsyncedDevs = await window.posDB.getUnsyncedDevoluciones(); } catch (e) {}
+            this.unsyncedCount = unsynced.length + unsyncedDevs.length;
         },
 
         async triggerSync() {
             if (!this.isOnline) return;
             const unsynced = await window.posDB.getUnsyncedTickets();
-            if (unsynced.length === 0) return;
+            if (unsynced.length > 0) {
+                try {
+                    const res = await fetch('/pos/api/sync-tickets/', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ caja_id: this.turno.caja_id || undefined, tickets: unsynced })
+                    });
+                    const data = await res.json();
+                    if (data.status === 'success') {
+                        await window.posDB.markTicketsSynced(data.synced_ids);
+                        await this.updateUnsyncedCount();
+                        console.log('[POS] Sync exitoso de tickets pendientes.');
+                    }
+                } catch (e) {
+                    console.warn('[POS] Error al sincronizar tickets:', e);
+                }
+            }
 
-            try {
-                const res = await fetch('/pos/api/sync-tickets/', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ caja_id: this.turno.caja_id || undefined, tickets: unsynced })
-                });
-                const data = await res.json();
-                if (data.status === 'success') {
-                    await window.posDB.markTicketsSynced(data.synced_ids);
+            // Sincronizar devoluciones pendientes (SPEC-016 v2.0)
+            let unsyncedDevs = [];
+            try { unsyncedDevs = await window.posDB.getUnsyncedDevoluciones(); } catch (e) {}
+            if (unsyncedDevs.length > 0) {
+                const syncedDevIds = [];
+                for (const dev of unsyncedDevs) {
+                    try {
+                        const resDev = await fetch('/pos/api/devoluciones/crear/', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(dev)
+                        });
+                        const dataDev = await resDev.json();
+                        if (resDev.ok && dataDev.ok) {
+                            syncedDevIds.push(dev.devolucion_id);
+                            if (dataDev.bono && dataDev.bono.codigo_bono) {
+                                await window.posDB.saveBonoLocal(dataDev.bono);
+                            }
+                        }
+                    } catch (eDev) {
+                        console.warn('[POS] Error al sincronizar devolución pendiente:', eDev);
+                    }
+                }
+                if (syncedDevIds.length > 0) {
+                    await window.posDB.markDevolucionesSynced(syncedDevIds);
                     await this.updateUnsyncedCount();
-                    console.log('[POS] Sync exitoso de tickets pendientes.');
+                    console.log('[POS] Sync exitoso de devoluciones pendientes:', syncedDevIds.length);
+                }
+            }
+        },
+
+        // ==========================================
+        // FLUJO DEVOLUCIONES POS Y NOTAS CRÉDITO (SPEC-016 v2.0)
+        // ==========================================
+
+        generarCodigoUnicoOffline(prefijo) {
+            const caja = String(this.turno.caja_id || 'CJ01').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'CJ01';
+            const d = new Date();
+            const yy = String(d.getFullYear()).slice(-2);
+            const MM = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            const HH = String(d.getHours()).padStart(2, '0');
+            const mm = String(d.getMinutes()).padStart(2, '0');
+            const ss = String(d.getSeconds()).padStart(2, '0');
+            const rand4 = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+            return `${prefijo}-${caja}-${yy}${MM}${dd}${HH}${mm}${ss}-${rand4}`;
+        },
+
+        iniciarFlujoDevolucion() {
+            if (!this.turno.abierto) {
+                this.notificar('La caja está cerrada.');
+                return;
+            }
+            if (this.cart.length > 0) {
+                this.notificar('Cobre o limpie el carrito de venta actual antes de registrar una devolución.');
+                return;
+            }
+            // Control de Rol: si la sesión activa ya es SUPERVISOR o DBA abre directamente; si es CAJERO pide autorización
+            if (this.sesionUsuarioRol === 'SUPERVISOR' || this.sesionUsuarioRol === 'DBA') {
+                this.devSupervisorUsername = this.sesionUsuarioEmail || 'supervisor';
+                this.devSupervisorRol = this.sesionUsuarioRol;
+                this.devSupervisorPin = '';
+                this.devSupervisorOfflineHash = 'SESION_ACTIVA';
+                this.abrirModalDevolucionAutorizado();
+            } else {
+                this.supAuthUsername = '';
+                this.supAuthPin = '';
+                this.supAuthError = '';
+                this.showSupervisorAuthModal = true;
+                this.$nextTick(() => { if (this.$refs.supUserInput) this.$refs.supUserInput.focus(); });
+            }
+        },
+
+        async submitSupervisorAuth() {
+            const usr = String(this.supAuthUsername || '').trim();
+            const pin = String(this.supAuthPin || '');
+            this.supAuthError = '';
+            if (!usr || !pin) {
+                this.supAuthError = 'Ingrese usuario y clave/PIN del supervisor.';
+                return;
+            }
+
+            this.supAuthLoading = true;
+            try {
+                if (this.isOnline) {
+                    const res = await fetch('/pos/api/devoluciones/validar-supervisor/', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: usr, password: pin })
+                    });
+                    const data = await res.json();
+                    if (res.ok && data.ok) {
+                        this.devSupervisorUsername = data.supervisor_username;
+                        this.devSupervisorRol = data.rol;
+                        this.devSupervisorPin = pin;
+                        this.devSupervisorOfflineHash = data.offline_hash || '';
+                        await window.posDB.saveSupervisorCache(
+                            this.sesionTokenEmpresa,
+                            data.supervisor_username,
+                            data.rol,
+                            data.offline_hash
+                        );
+                        this.showSupervisorAuthModal = false;
+                        this.abrirModalDevolucionAutorizado();
+                        return;
+                    } else {
+                        this.supAuthError = data.message || 'Credenciales o permisos de supervisor inválidos.';
+                        return;
+                    }
                 }
             } catch (e) {
-                console.warn('[POS] Error al sincronizar tickets:', e);
+                console.warn('[POS] Fallo validación online de supervisor, probando caché offline:', e);
+            } finally {
+                this.supAuthLoading = false;
             }
+
+            // Fallback offline contra posDB.validarSupervisorOffline
+            try {
+                const offRes = await window.posDB.validarSupervisorOffline(this.sesionTokenEmpresa, usr, pin);
+                if (offRes && offRes.ok) {
+                    this.devSupervisorUsername = offRes.supervisor_username;
+                    this.devSupervisorRol = offRes.rol;
+                    this.devSupervisorPin = pin;
+                    this.devSupervisorOfflineHash = offRes.offline_hash || '';
+                    this.showSupervisorAuthModal = false;
+                    this.abrirModalDevolucionAutorizado();
+                } else {
+                    this.supAuthError = (offRes && offRes.message) || 'No fue posible validar al supervisor en modo offline.';
+                }
+            } catch (eOff) {
+                this.supAuthError = 'Error al validar supervisor offline: ' + eOff.message;
+            }
+        },
+
+        abrirModalDevolucionAutorizado() {
+            this.devSinFactura = false;
+            this.devTicketQuery = '';
+            this.devClienteQuery = '';
+            this.devClienteTickets = [];
+            this.devTicketActual = null;
+            this.devArticuloLibreQuery = '';
+            this.devItems = [];
+            this.devCausal = 'CAMBIO_CLIENTE';
+            this.devObservacion = '';
+            this.devIdTerceroCliente = '';
+            this.devError = '';
+            const modoPol = this.politicaDevoluciones.pos_modo_devolucion || 'AMBOS';
+            this.devModoLiquidacion = (modoPol === 'EFECTIVO') ? 'EFECTIVO' : 'BONO';
+            this.showDevolucionModal = true;
+        },
+
+        cambiarModoDevolucion(sinFac) {
+            this.devSinFactura = !!sinFac;
+            this.devTicketActual = null;
+            this.devClienteTickets = [];
+            this.devItems = [];
+            this.devError = '';
+            if (this.devSinFactura) {
+                this.devModoLiquidacion = 'BONO';
+            }
+        },
+
+        // Convierte un tiquete local de IndexedDB al formato de detalle para devolución offline
+        async armarDetalleTicketLocalOffline(localTk) {
+            const devsTurno = await window.posDB.getDevolucionesByTurno();
+            const devPrevias = (devsTurno || []).filter(d =>
+                !d.sin_factura &&
+                String(d.ticket_origen || '').trim().toUpperCase() === String(localTk.ticket_id || '').trim().toUpperCase()
+            );
+            const devPorArt = {};
+            devPrevias.forEach(d => {
+                (d.items || []).forEach(it => {
+                    const k = String(it.id_articulo || '').trim();
+                    devPorArt[k] = (devPorArt[k] || 0) + Number(it.cantidad_devuelta || 0);
+                });
+            });
+
+            const items = (localTk.items || []).map((it, idx) => {
+                const cantFact = this.rQty(it.cantidad || 0);
+                const yaDev = this.rQty(devPorArt[String(it.id_articulo || '').trim()] || 0);
+                const disp = Math.max(0, this.rQty(cantFact - yaDev));
+                const pagar = Number(it.neto_linea != null ? it.neto_linea : it.tot_linea || 0);
+                const base = Number(it.base_neta != null ? it.base_neta : (pagar - Number(it.vlr_iva || 0)));
+                const iva = Number(it.vlr_iva || 0);
+                const inc = Number(it.vlr_inc || 0);
+                return {
+                    ticket_detail_id: it.ticket_detail_id || null,
+                    id_articulo: it.id_articulo,
+                    cod_articulo: it.referencia || it.id_articulo,
+                    descripcion: it.nom_articulo,
+                    unidad_medida: 'UND',
+                    cantidad_facturada: cantFact,
+                    cantidad_ya_devuelta: yaDev,
+                    cantidad_disponible: disp,
+                    cantidad_a_devolver: 0,
+                    precio_unitario_neto: cantFact > 0 ? this.r2(base / cantFact) : 0,
+                    porcentaje_iva: Number(it.porc_iva || 0),
+                    vlr_iva_unitario: cantFact > 0 ? this.r2(iva / cantFact) : 0,
+                    vlr_impoconsumo_unitario: cantFact > 0 ? this.r2(inc / cantFact) : 0,
+                    precio_unitario_con_impuestos: cantFact > 0 ? this.r2(pagar / cantFact) : 0
+                };
+            });
+
+            return {
+                ticket_id: localTk.ticket_id,
+                id_tercero: localTk.id_tercero || '222222222222',
+                nom_tercero: localTk.nom_tercero || 'CONSUMIDOR FINAL',
+                fch_ticket: localTk.fch_ticket || '',
+                tot_ticket: Number(localTk.tot_ticket || 0),
+                items: items
+            };
+        },
+
+        async buscarTicketDevolucion() {
+            const num = String(this.devTicketQuery || '').trim();
+            this.devError = '';
+            this.devClienteTickets = [];
+            if (!num) {
+                this.devError = 'Digite el número de tiquete a consultar.';
+                return;
+            }
+            this.devBuscando = true;
+            try {
+                // Regla Red Primero (Multi-Caja)
+                if (this.isOnline) {
+                    const res = await fetch(`/pos/api/tickets/detalle/?numero=${encodeURIComponent(num)}`);
+                    const data = await res.json();
+                    if (res.ok && data.ok && data.ticket) {
+                        if (data.politica_devoluciones) {
+                            this.politicaDevoluciones = { ...this.politicaDevoluciones, ...data.politica_devoluciones };
+                        }
+                        this.cargarTicketEnFormularioDev(data.ticket);
+                        return;
+                    } else if (res.status === 400 && data.fuera_de_ventana) {
+                        this.devError = data.message;
+                        return;
+                    }
+                }
+            } catch (e) {
+                console.warn('[POS] Búsqueda online de tiquete falló, consultando IndexedDB:', e);
+            } finally {
+                this.devBuscando = false;
+            }
+
+            // Fallback a IndexedDB local
+            const localTk = await window.posDB.getTicketByNumero(num);
+            if (!localTk) {
+                this.devError = `No se encontró el tiquete "${num}" en el servidor ni en la memoria local de esta caja.`;
+                return;
+            }
+            const detalleOff = await this.armarDetalleTicketLocalOffline(localTk);
+            this.cargarTicketEnFormularioDev(detalleOff);
+        },
+
+        async buscarTicketsClienteDevolucion() {
+            const cli = String(this.devClienteQuery || '').trim();
+            this.devError = '';
+            if (!cli) {
+                this.devError = 'Digite la cédula, NIT o nombre del cliente.';
+                return;
+            }
+            this.devBuscando = true;
+            try {
+                if (this.isOnline) {
+                    const res = await fetch(`/pos/api/tickets/detalle/?cliente=${encodeURIComponent(cli)}`);
+                    const data = await res.json();
+                    if (res.ok && data.ok) {
+                        this.devClienteTickets = data.tickets || [];
+                        if (this.devClienteTickets.length === 0) {
+                            this.devError = `No se encontraron tiquetes recientes para "${cli}".`;
+                        }
+                        return;
+                    }
+                }
+            } catch (e) {
+                console.warn('[POS] Búsqueda online de tiquetes por cliente falló, usando IndexedDB:', e);
+            } finally {
+                this.devBuscando = false;
+            }
+
+            const locales = await window.posDB.getTicketsByCliente(cli);
+            this.devClienteTickets = (locales || []).map(t => ({
+                ticket_id: t.ticket_id,
+                fch_ticket: t.fch_ticket,
+                id_tercero: t.id_tercero,
+                nom_tercero: t.nom_tercero,
+                tot_ticket: t.tot_ticket
+            }));
+            if (this.devClienteTickets.length === 0) {
+                this.devError = `No se encontraron tiquetes locales para el cliente "${cli}".`;
+            }
+        },
+
+        async seleccionarTicketDeLista(ticketId) {
+            this.devTicketQuery = ticketId;
+            this.devClienteTickets = [];
+            await this.buscarTicketDevolucion();
+        },
+
+        cargarTicketEnFormularioDev(ticketObj) {
+            this.devTicketActual = ticketObj;
+            this.devIdTerceroCliente = (ticketObj.id_tercero && ticketObj.id_tercero !== '222222222222')
+                ? ticketObj.id_tercero : '';
+            this.devItems = (ticketObj.items || []).map(it => ({
+                ...it,
+                cantidad_a_devolver: 0
+            }));
+            this.ajustarModoLiquidacionPermitido();
+        },
+
+        async buscarArticuloLibreDevolucion() {
+            const q = String(this.devArticuloLibreQuery || '').trim();
+            this.devError = '';
+            if (!q) return;
+
+            this.devBuscando = true;
+            let art = null;
+            try {
+                if (this.isOnline) {
+                    const res = await fetch(`/pos/api/devoluciones/articulo-libre/?codigo=${encodeURIComponent(q)}`);
+                    const data = await res.json();
+                    if (res.ok && data.ok && data.articulo) {
+                        art = data.articulo;
+                    } else {
+                        this.devError = data.message || `No se encontró el artículo "${q}".`;
+                        return;
+                    }
+                } else {
+                    throw new Error('OFFLINE_ARTICULO');
+                }
+            } catch (e) {
+                const qLow = q.toLowerCase();
+                const found = (this.catalog || []).find(it =>
+                    String(it.id_articulo || '').toLowerCase() === qLow ||
+                    String(it.referencia || '').toLowerCase() === qLow ||
+                    String(it.codigo_barras || '').toLowerCase() === qLow ||
+                    String(it.nom_articulo || '').toLowerCase().includes(qLow)
+                );
+                if (!found) {
+                    this.devError = `Sin red y no se encontró "${q}" en el catálogo local.`;
+                    return;
+                }
+                const precioConImp = Number(found.precio || 0);
+                const pIva = Number(found.porc_gravamen || 0);
+                const incFijo = Number(found.vlr_inc_fijo_unit || 0);
+                const saldo = Math.max(0, precioConImp - incFijo);
+                const base = this.r2(saldo / (1 + pIva / 100));
+                const iva = this.r2(precioConImp - incFijo - base);
+                art = {
+                    id_articulo: found.id_articulo,
+                    cod_articulo: found.referencia || found.id_articulo,
+                    descripcion: found.nom_articulo,
+                    unidad_medida: 'UND',
+                    porcentaje_iva: pIva,
+                    precio_unitario_neto: base,
+                    vlr_iva_unitario: iva,
+                    vlr_impoconsumo_unitario: incFijo,
+                    precio_unitario_con_impuestos: precioConImp
+                };
+            } finally {
+                this.devBuscando = false;
+            }
+
+            if (!art) return;
+            const existIdx = this.devItems.findIndex(x => String(x.id_articulo) === String(art.id_articulo));
+            if (existIdx >= 0) {
+                this.devItems[existIdx].cantidad_a_devolver = this.rQty(
+                    Number(this.devItems[existIdx].cantidad_a_devolver || 0) + 1
+                );
+            } else {
+                this.devItems.push({
+                    ticket_detail_id: null,
+                    id_articulo: art.id_articulo,
+                    cod_articulo: art.cod_articulo,
+                    descripcion: art.descripcion,
+                    unidad_medida: art.unidad_medida || 'UND',
+                    cantidad_facturada: 0,
+                    cantidad_ya_devuelta: 0,
+                    cantidad_disponible: 9999,
+                    cantidad_a_devolver: 1,
+                    precio_unitario_neto: Number(art.precio_unitario_neto || 0),
+                    porcentaje_iva: Number(art.porcentaje_iva || 0),
+                    vlr_iva_unitario: Number(art.vlr_iva_unitario || 0),
+                    vlr_impoconsumo_unitario: Number(art.vlr_impoconsumo_unitario || 0),
+                    precio_unitario_con_impuestos: Number(art.precio_unitario_con_impuestos || 0)
+                });
+            }
+            this.devArticuloLibreQuery = '';
+            this.devModoLiquidacion = 'BONO';
+        },
+
+        normalizarCantidadDevolucion(idx) {
+            const it = this.devItems[idx];
+            if (!it) return;
+            let q = Number(it.cantidad_a_devolver || 0);
+            if (!isFinite(q) || q < 0) q = 0;
+            if (!this.devSinFactura) {
+                const maxDisp = Number(it.cantidad_disponible || 0);
+                if (q > maxDisp) q = maxDisp;
+            }
+            it.cantidad_a_devolver = this.rQty(q);
+            this.ajustarModoLiquidacionPermitido();
+        },
+
+        calcularTotalLineaDev(it) {
+            const cant = Number(it.cantidad_a_devolver || 0);
+            if (!(cant > 0)) return 0;
+            const unitConImp = Number(it.precio_unitario_con_impuestos || 0) ||
+                (Number(it.precio_unitario_neto || 0) + Number(it.vlr_iva_unitario || 0) + Number(it.vlr_impoconsumo_unitario || 0));
+            return Math.round(cant * unitConImp);
+        },
+
+        get devTotales() {
+            let merc = 0;
+            let iva = 0;
+            let inc = 0;
+            let total = 0;
+            (this.devItems || []).forEach(it => {
+                const cant = Number(it.cantidad_a_devolver || 0);
+                if (!(cant > 0)) return;
+                const totLn = this.calcularTotalLineaDev(it);
+                const ivaLn = this.r2(Number(it.vlr_iva_unitario || 0) * cant);
+                const incLn = this.r2(Number(it.vlr_impoconsumo_unitario || 0) * cant);
+                const subNeto = Math.max(0, this.r2(totLn - ivaLn - incLn));
+                merc = this.r2(merc + subNeto);
+                iva = this.r2(iva + ivaLn);
+                inc = this.r2(inc + incLn);
+                total = this.r2(total + totLn);
+            });
+            return { mercancia: merc, iva: iva, inc: inc, total: total };
+        },
+
+        get puedeLiquidarEfectivo() {
+            if (this.devSinFactura) return false;
+            const modo = this.politicaDevoluciones.pos_modo_devolucion || 'AMBOS';
+            if (modo !== 'EFECTIVO' && modo !== 'AMBOS') return false;
+            const tope = Number(this.politicaDevoluciones.pos_tope_dev_efectivo || 200000);
+            return this.devTotales.total <= tope;
+        },
+
+        get puedeLiquidarBono() {
+            if (this.devSinFactura) return true;
+            const modo = this.politicaDevoluciones.pos_modo_devolucion || 'AMBOS';
+            return modo === 'BONO' || modo === 'AMBOS' || !this.puedeLiquidarEfectivo;
+        },
+
+        ajustarModoLiquidacionPermitido() {
+            if (this.devSinFactura || !this.puedeLiquidarEfectivo) {
+                this.devModoLiquidacion = 'BONO';
+            } else if (!this.puedeLiquidarBono && this.puedeLiquidarEfectivo) {
+                this.devModoLiquidacion = 'EFECTIVO';
+            }
+        },
+
+        async confirmarDevolucionPOS() {
+            if (this.devGuardando) return;
+            this.devError = '';
+
+            const lineasActivas = (this.devItems || []).filter(it => Number(it.cantidad_a_devolver || 0) > 0);
+            if (lineasActivas.length === 0 || this.devTotales.total <= 0) {
+                this.devError = 'Seleccione al menos un artículo con cantidad a devolver mayor a 0.';
+                return;
+            }
+            const obs = String(this.devObservacion || '').trim();
+            if (obs.length < 10) {
+                this.devError = 'La observación justificativa debe tener al menos 10 caracteres.';
+                return;
+            }
+            const nitCli = String(this.devIdTerceroCliente || '').trim();
+            if (this.devSinFactura && (!nitCli || nitCli === '222222222222')) {
+                this.devError = 'Las devoluciones sin tiquete exigen ingresar la Cédula o NIT del cliente.';
+                return;
+            }
+            if (this.devModoLiquidacion === 'EFECTIVO' && !this.puedeLiquidarEfectivo) {
+                this.devError = 'El monto o la modalidad no permiten devolución en efectivo; seleccione Bono de Compra.';
+                return;
+            }
+
+            const numeroDev = this.generarCodigoUnicoOffline('NC');
+            const codigoBonoGen = (this.devModoLiquidacion === 'BONO')
+                ? this.generarCodigoUnicoOffline('BN')
+                : '';
+            const destinoInv = ['DEFECTO_FABRICA', 'AVERIA_VENCIDO'].includes(this.devCausal) ? 'AVERIAS' : 'VENTA';
+            const ahoraStr = new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+            const itemsPayload = lineasActivas.map(it => {
+                const cant = Number(it.cantidad_a_devolver);
+                const totLn = this.calcularTotalLineaDev(it);
+                const ivaLn = this.r2(Number(it.vlr_iva_unitario || 0) * cant);
+                const incLn = this.r2(Number(it.vlr_impoconsumo_unitario || 0) * cant);
+                const subNeto = Math.max(0, this.r2(totLn - ivaLn - incLn));
+                return {
+                    ticket_detail_id: it.ticket_detail_id,
+                    id_articulo: it.id_articulo,
+                    cod_articulo: it.cod_articulo || it.id_articulo,
+                    descripcion: it.descripcion,
+                    unidad_medida: it.unidad_medida || 'UND',
+                    cantidad_devuelta: cant,
+                    precio_unitario_neto: it.precio_unitario_neto,
+                    porcentaje_iva: it.porcentaje_iva,
+                    vlr_iva_unitario: it.vlr_iva_unitario,
+                    vlr_impoconsumo_unitario: it.vlr_impoconsumo_unitario,
+                    vlr_iva: ivaLn,
+                    vlr_impoconsumo: incLn,
+                    subtotal_neto: subNeto,
+                    total_linea: totLn
+                };
+            });
+
+            const devRecord = {
+                devolucion_id: numeroDev,
+                numero_devolucion: numeroDev,
+                sin_factura: this.devSinFactura,
+                ticket_origen: this.devSinFactura ? '' : (this.devTicketActual ? this.devTicketActual.ticket_id : ''),
+                turno_id: this.turno.id_turno,
+                caja_id: this.turno.caja_id,
+                fecha_devolucion: ahoraStr,
+                cajero_username: this.sesionUsuarioEmail,
+                supervisor_username: this.devSupervisorUsername,
+                supervisor_pin: this.devSupervisorPin,
+                supervisor_offline_hash: this.devSupervisorOfflineHash,
+                id_tercero_cliente: nitCli || (this.devTicketActual ? this.devTicketActual.id_tercero : '222222222222'),
+                causal_codigo: this.devCausal,
+                destino_inventario: destinoInv,
+                modo_liquidacion: this.devModoLiquidacion,
+                observacion: obs,
+                tot_mercancia: this.devTotales.mercancia,
+                tot_iva: this.devTotales.iva,
+                tot_impoconsumo: this.devTotales.inc,
+                tot_devolucion: this.devTotales.total,
+                monto_efectivo_entregado: this.devModoLiquidacion === 'EFECTIVO' ? this.devTotales.total : 0,
+                monto_bono_generado: this.devModoLiquidacion === 'BONO' ? this.devTotales.total : 0,
+                codigo_bono: codigoBonoGen,
+                items: itemsPayload,
+                sync_status: 'PENDING'
+            };
+
+            this.devGuardando = true;
+            try {
+                await window.posDB.saveDevolucion(devRecord);
+
+                let bonoEmitido = null;
+                if (this.devModoLiquidacion === 'BONO') {
+                    const diasVig = Number(this.politicaDevoluciones.pos_dias_vigencia_bono || 90);
+                    const vencDate = new Date(Date.now() + diasVig * 86400000).toISOString().slice(0, 10);
+                    bonoEmitido = {
+                        codigo_bono: codigoBonoGen,
+                        codigo_seguridad: 'OFFLINE-' + codigoBonoGen.slice(-8),
+                        id_tercero: devRecord.id_tercero_cliente,
+                        valor_inicial: devRecord.tot_devolucion,
+                        saldo_disponible: devRecord.tot_devolucion,
+                        estado: 'ACTIVO',
+                        fecha_emision: ahoraStr,
+                        fecha_vencimiento: vencDate
+                    };
+                    await window.posDB.saveBonoLocal(bonoEmitido);
+                }
+
+                if (this.isOnline) {
+                    try {
+                        const res = await fetch('/pos/api/devoluciones/crear/', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(devRecord)
+                        });
+                        const data = await res.json();
+                        if (res.ok && data.ok) {
+                            await window.posDB.markDevolucionesSynced([devRecord.devolucion_id]);
+                            if (data.bono) {
+                                bonoEmitido = data.bono;
+                                await window.posDB.saveBonoLocal(bonoEmitido);
+                            }
+                            if (data.devolucion) {
+                                this.lastIssuedDevolucion = data.devolucion;
+                            }
+                        } else {
+                            this.devError = data.message || 'El servidor rechazó la devolución.';
+                            return;
+                        }
+                    } catch (eSync) {
+                        console.warn('[POS] Devolución guardada offline, se sincronizará al recuperar red:', eSync);
+                    }
+                }
+
+                if (!this.lastIssuedDevolucion || this.lastIssuedDevolucion.numero_devolucion !== devRecord.numero_devolucion) {
+                    this.lastIssuedDevolucion = devRecord;
+                }
+                this.lastIssuedBono = bonoEmitido;
+                await this.updateUnsyncedCount();
+                this.showDevolucionModal = false;
+                this.showDevolucionReceiptModal = true;
+            } finally {
+                this.devGuardando = false;
+            }
+        },
+
+        get cierreZDevolucionesLocalesTotal() {
+            return (this.cierreZDevolucionesLocales || []).reduce((s, d) => s + Number(d.tot_devolucion || 0), 0);
+        },
+
+        get cierreZDevolucionesLocalesEfectivo() {
+            return (this.cierreZDevolucionesLocales || []).reduce((s, d) => s + Number(d.monto_efectivo_entregado || 0), 0);
+        },
+
+        get cierreZDevolucionesLocalesBonos() {
+            return (this.cierreZDevolucionesLocales || []).reduce((s, d) => s + Number(d.monto_bono_generado || 0), 0);
         },
 
         async openCierreZModal() {
@@ -2362,7 +3720,12 @@ function posApp() {
             this.cierreZPreview = null;
             this.cierreZTab = 'resumen';
             try {
-                await this.triggerSync();  // sube los tickets pendientes de IndexedDB antes de simular
+                try {
+                    this.cierreZDevolucionesLocales = await window.posDB.getDevolucionesByTurno(this.turno.id_turno);
+                } catch (eDevLoc) {
+                    this.cierreZDevolucionesLocales = [];
+                }
+                await this.triggerSync();  // sube los tickets y devoluciones pendientes de IndexedDB antes de simular
                 const res = await fetch('/pos/api/cierre-z/', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
