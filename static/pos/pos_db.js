@@ -132,6 +132,130 @@ class PosDB {
         });
     }
 
+    /**
+     * Búsqueda offline de artículo para Devolución Sin Tiquete (SPEC-016 v2.0).
+     * Retorna siempre un único artículo terminado (es_compuesto: false, componentes: []),
+     * sin desglosar sub-componentes aunque en el catálogo sea una ancheta/kit.
+     */
+    async buscarArticuloOffline(codigo) {
+        if (!this.db) await this.init();
+        const qRaw = String(codigo || '').trim();
+        if (!qRaw) return null;
+        const qUp = qRaw.toUpperCase();
+
+        const allCatalog = await this.getCatalog();
+        if (!Array.isArray(allCatalog) || allCatalog.length === 0) return null;
+
+        // Prioridad: coincidencia exacta por id_articulo, codigo_barras, referencia/cod_articulo, luego parcial por nombre
+        let found = allCatalog.find(it =>
+            String(it.id_articulo || '').trim().toUpperCase() === qUp ||
+            String(it.codigo_barras || '').trim().toUpperCase() === qUp ||
+            String(it.referencia || '').trim().toUpperCase() === qUp ||
+            String(it.cod_articulo || '').trim().toUpperCase() === qUp
+        );
+        if (!found) {
+            found = allCatalog.find(it =>
+                String(it.nom_articulo || it.descripcion || '').trim().toUpperCase().includes(qUp)
+            );
+        }
+        if (!found) return null;
+
+        let precioConImp = Number(found.precio || 0);
+        // Si es un producto compuesto/ancheta con precio 0 en cabecera, sumar el precio de sus componentes en un único escalar
+        if (precioConImp <= 0 && found.es_compuesto && Array.isArray(found.componentes) && found.componentes.length > 0) {
+            const mapById = {};
+            allCatalog.forEach(a => {
+                mapById[String(a.id_articulo || '').trim()] = a;
+            });
+            let sumaComp = 0;
+            found.componentes.forEach(comp => {
+                const subArt = mapById[String(comp.id_articulo || '').trim()];
+                const cant = Number(comp.cantidad) > 0 ? Number(comp.cantidad) : 1;
+                if (subArt) {
+                    sumaComp += cant * Number(subArt.precio || 0);
+                }
+            });
+            if (sumaComp > 0) {
+                precioConImp = Math.round(sumaComp * 100) / 100;
+            }
+        }
+
+        const pIva = Number(found.porc_gravamen != null ? found.porc_gravamen : (found.porcentaje_iva || 0));
+        const incFijo = Number(found.vlr_inc_fijo_unit != null ? found.vlr_inc_fijo_unit : (found.vlr_impoconsumo_unitario || 0));
+        const saldo = Math.max(0, precioConImp - incFijo);
+        const baseNeta = Math.round((saldo / (1 + (pIva / 100))) * 100) / 100;
+        const vlrIva = Math.round((precioConImp - incFijo - baseNeta) * 100) / 100;
+
+        return {
+            id_articulo: String(found.id_articulo || '').trim(),
+            cod_articulo: String(found.referencia || found.cod_articulo || found.id_articulo || '').trim(),
+            referencia: String(found.referencia || found.cod_articulo || found.id_articulo || '').trim(),
+            codigo_barras: String(found.codigo_barras || '').trim(),
+            descripcion: String(found.nom_articulo || found.descripcion || '').trim(),
+            nom_articulo: String(found.nom_articulo || found.descripcion || '').trim(),
+            unidad_medida: String(found.unidad_medida || 'UND').trim(),
+            precio: precioConImp,
+            porc_gravamen: pIva,
+            porcentaje_iva: pIva,
+            vlr_inc_fijo_unit: incFijo,
+            precio_unitario_neto: baseNeta,
+            vlr_iva_unitario: vlrIva,
+            vlr_impoconsumo_unitario: incFijo,
+            precio_unitario_con_impuestos: precioConImp,
+            precio_lista_con_impuestos: precioConImp,
+            es_compuesto: false,
+            componentes: [],
+        };
+    }
+
+    // --- TERCEROS / CLIENTES (CACHÉ OFFLINE) ---
+    async saveTerceros(tercerosList, tokenEmpresa = '') {
+        if (!this.db) await this.init();
+        const items = PosDB.toPlain(tercerosList) || [];
+        if (!Array.isArray(items) || items.length === 0) return true;
+        const tok = String(tokenEmpresa || '').trim();
+
+        return new Promise((resolve, reject) => {
+            const tx = this.db.transaction('terceros', 'readwrite');
+            const store = tx.objectStore('terceros');
+            items.forEach(raw => {
+                if (!raw || !raw.id_tercero) return;
+                const idT = String(raw.id_tercero).trim();
+                const codT = String(raw.cod_tercero || raw.nit || raw.num_documento || idT).trim();
+                const nomT = String(raw.nom_tercero || raw.nombre_cliente || raw.nombre || '').trim();
+                store.put({
+                    ...raw,
+                    id_tercero: idT,
+                    cod_tercero: codT,
+                    nit: codT,
+                    nom_tercero: nomT,
+                    nombre_cliente: nomT,
+                    token_empresa: String(raw.token_empresa || tok).trim(),
+                });
+            });
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = (e) => reject(e.target.error);
+        });
+    }
+
+    async getTerceros(tokenEmpresa = '') {
+        if (!this.db) await this.init();
+        const tok = String(tokenEmpresa || '').trim();
+        return new Promise((resolve, reject) => {
+            const tx = this.db.transaction('terceros', 'readonly');
+            const req = tx.objectStore('terceros').getAll();
+            req.onsuccess = () => {
+                const all = req.result || [];
+                if (!tok) {
+                    resolve(all);
+                    return;
+                }
+                resolve(all.filter(t => !t.token_empresa || String(t.token_empresa).trim() === tok));
+            };
+            req.onerror = (e) => reject(e.target.error);
+        });
+    }
+
     // --- PROMOCIONES (CAPÍTULO 7) ---
     async savePromociones(promos) {
         if (!this.db) await this.init();
@@ -221,10 +345,18 @@ class PosDB {
         });
     }
 
-    async getTicketByNumero(numeroTicket) {
+    async getTicketByNumero(numeroTicket, tokenEmpresa = '') {
         if (!this.db) await this.init();
         const buscado = String(numeroTicket || '').trim().toUpperCase();
         if (!buscado) return null;
+        const tok = String(tokenEmpresa || '').trim();
+        const terceros = await this.getTerceros(tok);
+        const mapTerceros = {};
+        (terceros || []).forEach(ter => {
+            const idT = String(ter.id_tercero || '').trim();
+            if (idT) mapTerceros[idT] = ter;
+        });
+
         return new Promise((resolve, reject) => {
             const tx = this.db.transaction('tickets', 'readonly');
             const store = tx.objectStore('tickets');
@@ -232,21 +364,83 @@ class PosDB {
             req.onsuccess = () => {
                 const all = req.result || [];
                 const found = all.find(t => {
+                    if (tok && t.token_empresa && String(t.token_empresa).trim() !== tok) return false;
                     const tid = String(t.ticket_id || '').trim().toUpperCase();
                     const num = String(t.numero_ticket || '').trim().toUpperCase();
                     const sinPrefijo = tid.replace(/^[0-9A-F]{8}~/i, '');
                     return tid === buscado || num === buscado || sinPrefijo === buscado;
                 });
-                resolve(found || null);
+                if (!found) {
+                    resolve(null);
+                    return;
+                }
+                const idT = String(found.id_tercero || '').trim();
+                const terInfo = mapTerceros[idT] || {};
+                const codT = String(found.cod_tercero || found.nit_cliente || found.nit || terInfo.cod_tercero || terInfo.nit || idT).trim();
+                const nomT = String(found.nom_tercero || found.nombre_cliente || terInfo.nom_tercero || terInfo.nombre_cliente || '').trim();
+                resolve({
+                    ...found,
+                    cod_tercero: codT,
+                    nit: codT,
+                    nom_tercero: nomT,
+                    nombre_cliente: nomT,
+                });
             };
             req.onerror = (e) => reject(e.target.error);
         });
     }
 
-    async getTicketsByCliente(nitCliente) {
+    async getTicketsByCliente(nitCliente, tokenEmpresa = '') {
         if (!this.db) await this.init();
-        const q = String(nitCliente || '').trim().toUpperCase();
-        if (!q) return [];
+        const qRaw = String(nitCliente || '').trim();
+        if (!qRaw) return [];
+        const qUp = qRaw.toUpperCase();
+        const qNorm = qUp.replace(/[\s\-\.]/g, '');
+        const qSinDv = qUp.split('-')[0].replace(/\D/g, '');
+        const tok = String(tokenEmpresa || '').trim();
+
+        // 1. Consultar store 'terceros' (filtrado por token_empresa) por nit/cod_tercero/num_documento o nombre parcial
+        const terceros = await this.getTerceros(tok);
+        const idsTercerosCoincidentes = new Set();
+        const mapTercerosPorId = {};
+
+        (terceros || []).forEach(ter => {
+            const idT = String(ter.id_tercero || '').trim();
+            const idUp = idT.toUpperCase();
+            const codT = String(ter.cod_tercero || ter.nit || ter.num_documento || '').trim();
+            const codUp = codT.toUpperCase();
+            const codNorm = codUp.replace(/[\s\-\.]/g, '');
+            const codSinDv = codUp.split('-')[0].replace(/\D/g, '');
+            const nomT = String(ter.nom_tercero || ter.nombre_cliente || ter.nombre || '').trim();
+            const nomUp = nomT.toUpperCase();
+
+            if (idT) {
+                mapTercerosPorId[idUp] = {
+                    id_tercero: idT,
+                    cod_tercero: codT || idT,
+                    nit: codT || idT,
+                    nom_tercero: nomT,
+                    nombre_cliente: nomT,
+                };
+            }
+
+            const coincideCod = (
+                idUp === qUp ||
+                codUp === qUp ||
+                (qNorm && codNorm === qNorm) ||
+                (qSinDv && qSinDv.length >= 5 && codSinDv === qSinDv) ||
+                (codUp && codUp.includes(qUp))
+            );
+            const coincideNom = nomUp && nomUp.includes(qUp);
+
+            if (coincideCod || coincideNom) {
+                if (idUp) idsTercerosCoincidentes.add(idUp);
+                if (codUp) idsTercerosCoincidentes.add(codUp);
+                if (codNorm) idsTercerosCoincidentes.add(codNorm);
+            }
+        });
+
+        // 2. Filtrar store 'tickets' por id_tercero en idsTercerosCoincidentes o coincidencia directa en campos del tiquete
         return new Promise((resolve, reject) => {
             const tx = this.db.transaction('tickets', 'readonly');
             const store = tx.objectStore('tickets');
@@ -254,16 +448,50 @@ class PosDB {
             req.onsuccess = () => {
                 const all = req.result || [];
                 const matches = all.filter(t => {
+                    if (tok && t.token_empresa && String(t.token_empresa).trim() !== tok) return false;
                     const idT = String(t.id_tercero || '').trim().toUpperCase();
-                    const codT = String(t.cod_tercero || '').trim().toUpperCase();
-                    const nomT = String(t.nom_tercero || '').trim().toUpperCase();
-                    return idT === q || codT === q || idT.includes(q) || nomT.includes(q);
+                    const idNorm = idT.replace(/[\s\-\.]/g, '');
+                    const codT = String(t.cod_tercero || t.nit_cliente || t.nit || '').trim().toUpperCase();
+                    const codNorm = codT.replace(/[\s\-\.]/g, '');
+                    const nomT = String(t.nom_tercero || t.nombre_cliente || '').trim().toUpperCase();
+
+                    if (idsTercerosCoincidentes.has(idT) || (idNorm && idsTercerosCoincidentes.has(idNorm))) {
+                        return true;
+                    }
+                    if (codT && (idsTercerosCoincidentes.has(codT) || (codNorm && idsTercerosCoincidentes.has(codNorm)))) {
+                        return true;
+                    }
+                    return (
+                        idT === qUp ||
+                        codT === qUp ||
+                        (qNorm && (idNorm === qNorm || codNorm === qNorm)) ||
+                        idT.includes(qUp) ||
+                        (codT && codT.includes(qUp)) ||
+                        (nomT && nomT.includes(qUp))
+                    );
+                }).map(t => {
+                    const idT = String(t.id_tercero || '').trim();
+                    const terInfo = mapTercerosPorId[idT.toUpperCase()] || {};
+                    const codFinal = String(t.cod_tercero || t.nit_cliente || t.nit || terInfo.cod_tercero || idT).trim();
+                    const nomFinal = String(t.nom_tercero || t.nombre_cliente || terInfo.nom_tercero || '').trim();
+                    return {
+                        ...t,
+                        cod_tercero: codFinal,
+                        nit: codFinal,
+                        nom_tercero: nomFinal,
+                        nombre_cliente: nomFinal,
+                    };
                 });
+
                 matches.sort((a, b) => Number(b.fch_timestamp || 0) - Number(a.fch_timestamp || 0));
                 resolve(matches);
             };
             req.onerror = (e) => reject(e.target.error);
         });
+    }
+
+    async buscarTicketsPorClienteOffline(criterio, tokenEmpresa = '') {
+        return this.getTicketsByCliente(criterio, tokenEmpresa);
     }
 
     // --- DEVOLUCIONES OFFLINE (SPEC-016 v2.0) ---
