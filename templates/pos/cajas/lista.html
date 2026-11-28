@@ -48,23 +48,19 @@
                     <td class="px-4 py-3 text-sm font-mono text-gray-700">{{ fila.caja.id_caja }}</td>
                     <td class="px-4 py-3 text-sm font-semibold text-gray-900">{{ fila.caja.cod_caja }}</td>
                     <td class="px-4 py-3 text-sm text-gray-700">{{ fila.caja.descripcion }}</td>
-                    <td class="px-4 py-3 text-sm text-gray-700">{{ fila.bodega }}</td>
                     <td class="px-4 py-3 text-sm text-gray-700">
-                        {% if fila.caja.id_bodega_averias %}
-                        <span class="font-mono font-semibold text-amber-800">{{ fila.caja.id_bodega_averias }}</span>
-                        {% if fila.caja.nombre_bodega_averias and fila.caja.nombre_bodega_averias != fila.caja.id_bodega_averias %}
-                        <span class="text-gray-600">· {{ fila.caja.nombre_bodega_averias }}</span>
-                        {% endif %}
+                        <span class="font-mono font-semibold text-gray-800">{{ fila.id_bodega }}-{{ fila.nombre_bodega }}</span>
+                    </td>
+                    <td class="px-4 py-3 text-sm text-gray-700">
+                        {% if fila.id_bodega_averias %}
+                        <span class="font-mono font-semibold text-amber-800">{{ fila.id_bodega_averias }}-{{ fila.nombre_bodega_averias }}</span>
                         {% else %}
                         <span class="text-xs text-gray-400">— / Principal</span>
                         {% endif %}
                     </td>
                     <td class="px-4 py-3 text-sm text-gray-700">
-                        {% if fila.caja.id_vendedor %}
-                        <span class="font-mono font-semibold text-gray-900">{{ fila.caja.id_vendedor }}</span>
-                        {% if fila.caja.nombre_vendedor and fila.caja.nombre_vendedor != fila.caja.id_vendedor %}
-                        <span class="text-gray-600">· {{ fila.caja.nombre_vendedor }}</span>
-                        {% endif %}
+                        {% if fila.cod_vendedor %}
+                        <span class="font-mono font-semibold text-gray-900">{{ fila.cod_vendedor }}</span>
                         {% else %}
                         <span class="font-mono text-xs text-gray-400">CJ{{ fila.caja.cod_caja }} (auto)</span>
                         {% endif %}

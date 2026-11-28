@@ -72,11 +72,14 @@ def _vendedores_activos_oracle() -> List[Dict[str, str]]:
         None,
     )
     join_ter = ''
-    if col_nom:
-        sel_nom = f"ven.{col_nom}"
-    elif 'ID_TERCERO' in cols_ven:
+    if 'ID_TERCERO' in cols_ven:
         join_ter = "LEFT JOIN CO_TERCEROS ter ON ter.ID_TERCERO = ven.ID_TERCERO "
-        sel_nom = "NVL(ter.NOM_TERCERO, ven.COD_VENDEDOR)"
+        if col_nom:
+            sel_nom = f"NVL(ven.{col_nom}, NVL(ter.NOM_TERCERO, ven.COD_VENDEDOR))"
+        else:
+            sel_nom = "NVL(ter.NOM_TERCERO, ven.COD_VENDEDOR)"
+    elif col_nom:
+        sel_nom = f"ven.{col_nom}"
     else:
         sel_nom = "ven.COD_VENDEDOR"
 
@@ -85,7 +88,7 @@ def _vendedores_activos_oracle() -> List[Dict[str, str]]:
         f"SELECT ven.ID_VENDEDOR, ven.COD_VENDEDOR, {sel_nom} AS NOM_VENDEDOR "
         f"FROM CT_VENDEDORES ven {join_ter}"
         f"{where_est}"
-        f"ORDER BY {sel_nom}, ven.COD_VENDEDOR"
+        f"ORDER BY ven.COD_VENDEDOR, {sel_nom}"
     )
     try:
         with get_oracle_connection().cursor() as cursor:
@@ -95,7 +98,7 @@ def _vendedores_activos_oracle() -> List[Dict[str, str]]:
                 id_v = _txt(r[0])
                 cod_v = _txt(r[1]) or id_v
                 nom_v = _txt(r[2]) or cod_v
-                etiqueta = f"{cod_v} - {nom_v}" if nom_v and nom_v != cod_v else cod_v
+                etiqueta = f"{cod_v}-{nom_v}"
                 vendedores.append({
                     'id_vendedor': id_v,
                     'cod_vendedor': cod_v,
@@ -173,7 +176,8 @@ def _listar_meta_extra_cajas() -> Dict[str, Dict[str, str]]:
     """
     Consulta todas las cajas de TS_CAJAS (alias caj) haciendo LEFT JOIN contra IN_BODEGAS (alias bod_av)
     y CT_VENDEDORES (alias ven) condicionado a USER_TAB_COLUMNS.
-    Retorna {id_caja: {'id_bodega_averias', 'nombre_bodega_averias', 'id_vendedor', 'nombre_vendedor'}}.
+    Retorna {id_caja: {'id_bodega_averias', 'nombre_bodega_averias', 'id_vendedor', 'cod_vendedor', 'nombre_vendedor'}}
+    con valores limpios sin pre-concatenar IDs duplicados.
     """
     esq = _esquema_ts_cajas_extra()
     if not esq['tiene_bodega_averias'] and not esq['tiene_vendedor']:
@@ -193,20 +197,24 @@ def _listar_meta_extra_cajas() -> Dict[str, Dict[str, str]]:
     )
 
     sel_ven = "caj.ID_VENDEDOR" if esq['tiene_vendedor'] else "NULL"
+    sel_cod_ven = "NULL"
     join_ven = ""
     sel_nom_ven = "NULL"
     if esq['tiene_vendedor'] and cols_ven:
         join_ven = "LEFT JOIN CT_VENDEDORES ven ON TRIM(ven.ID_VENDEDOR) = TRIM(caj.ID_VENDEDOR) "
-        if col_nom_ven:
-            sel_nom_ven = f"NVL(ven.{col_nom_ven}, ven.COD_VENDEDOR)"
-        elif 'ID_TERCERO' in cols_ven:
+        if 'COD_VENDEDOR' in cols_ven:
+            sel_cod_ven = "ven.COD_VENDEDOR"
+        if 'ID_TERCERO' in cols_ven:
             join_ven += "LEFT JOIN CO_TERCEROS ter ON ter.ID_TERCERO = ven.ID_TERCERO "
-            sel_nom_ven = "NVL(ter.NOM_TERCERO, ven.COD_VENDEDOR)"
-        else:
-            sel_nom_ven = "ven.COD_VENDEDOR"
+            if col_nom_ven:
+                sel_nom_ven = f"NVL(ven.{col_nom_ven}, ter.NOM_TERCERO)"
+            else:
+                sel_nom_ven = "ter.NOM_TERCERO"
+        elif col_nom_ven:
+            sel_nom_ven = f"ven.{col_nom_ven}"
 
     sql = (
-        f"SELECT caj.ID_CAJA, {sel_bod_av}, {sel_nom_bod_av}, {sel_ven}, {sel_nom_ven} "
+        f"SELECT caj.ID_CAJA, {sel_bod_av}, {sel_nom_bod_av}, {sel_ven}, {sel_cod_ven}, {sel_nom_ven} "
         f"FROM TS_CAJAS caj "
         f"{join_bod_av}"
         f"{join_ven}"
@@ -220,12 +228,14 @@ def _listar_meta_extra_cajas() -> Dict[str, Dict[str, str]]:
                 id_b_av = _txt(r[1])
                 nom_b_av = _txt(r[2])
                 id_v = _txt(r[3])
-                nom_v = _txt(r[4])
+                cod_v = _txt(r[4])
+                nom_v = _txt(r[5])
                 resultado[id_c] = {
                     'id_bodega_averias': id_b_av,
-                    'nombre_bodega_averias': f"{id_b_av} - {nom_b_av}" if (id_b_av and nom_b_av) else id_b_av,
+                    'nombre_bodega_averias': nom_b_av,
                     'id_vendedor': id_v,
-                    'nombre_vendedor': f"{id_v} - {nom_v}" if (id_v and nom_v and nom_v != id_v) else (nom_v or id_v),
+                    'cod_vendedor': cod_v,
+                    'nombre_vendedor': nom_v,
                 }
     except Exception as exc:
         logger.warning("No se pudo ejecutar _listar_meta_extra_cajas en TS_CAJAS: %s", exc)
@@ -336,14 +346,17 @@ class TsCajaForm(forms.ModelForm):
             'id_vendedor': None,
         }
 
-        bodegas_list = [(b.id_bodega, f"{b.id_bodega} - {b.nom_bodega}") for b in InBodega.objects.order_by('id_bodega')]
+        bodegas_list = [
+            (_txt(b.id_bodega), f"{_txt(b.id_bodega)}-{_txt(b.nom_bodega)}")
+            for b in InBodega.objects.order_by('id_bodega')
+        ]
         self.fields['id_bodega'].choices = self._choices(
             bodegas_list,
-            self.instance.id_bodega if editando else None,
+            _txt(self.instance.id_bodega) if editando else None,
         )
         self.fields['id_bodega_averias'].choices = self._choices(
             bodegas_list,
-            extra_actual.get('id_bodega_averias'),
+            _txt(extra_actual.get('id_bodega_averias')) or None,
         )
         if editando and not self.is_bound:
             self.initial['id_bodega_averias'] = extra_actual.get('id_bodega_averias') or ''
@@ -491,7 +504,7 @@ class CajaListView(ListView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         bodegas_objs = list(InBodega.objects.order_by('id_bodega'))
-        bodegas = {b.id_bodega: b.nom_bodega for b in bodegas_objs}
+        bodegas = {_txt(b.id_bodega): _txt(b.nom_bodega) for b in bodegas_objs}
         vendedores_activos = _vendedores_activos_oracle()
         meta_extra = _listar_meta_extra_cajas()
         prefijos = _prefijos_por_consecutivo()
@@ -499,23 +512,30 @@ class CajaListView(ListView):
         filas = []
         for caja in ctx['cajas']:
             id_c = _txt(caja.id_caja)
+            id_bod = _txt(caja.id_bodega)
+            nom_bod = bodegas.get(id_bod, '')
             extra = meta_extra.get(id_c, {})
-            id_bod_av = extra.get('id_bodega_averias', '')
-            nom_bod_av = extra.get('nombre_bodega_averias') or (
-                f"{id_bod_av} - {bodegas[id_bod_av]}" if id_bod_av and id_bod_av in bodegas else id_bod_av
-            )
-            id_ven = extra.get('id_vendedor', '')
-            nom_ven = extra.get('nombre_vendedor', '')
+            id_bod_av = _txt(extra.get('id_bodega_averias'))
+            nom_bod_av = _txt(extra.get('nombre_bodega_averias')) or bodegas.get(id_bod_av, '')
+            id_ven = _txt(extra.get('id_vendedor'))
+            cod_ven = _txt(extra.get('cod_vendedor'))
+            nom_ven = _txt(extra.get('nombre_vendedor'))
+            setattr(caja, 'id_bodega', id_bod)
+            setattr(caja, 'nombre_bodega', nom_bod)
             setattr(caja, 'id_bodega_averias', id_bod_av or None)
-            setattr(caja, 'id_vendedor', id_ven or None)
             setattr(caja, 'nombre_bodega_averias', nom_bod_av)
+            setattr(caja, 'id_vendedor', id_ven or None)
+            setattr(caja, 'cod_vendedor', cod_ven or None)
             setattr(caja, 'nombre_vendedor', nom_ven)
             filas.append({
                 'caja': caja,
-                'bodega': bodegas.get(caja.id_bodega, caja.id_bodega),
+                'id_bodega': id_bod,
+                'nombre_bodega': nom_bod,
+                'bodega': nom_bod,
                 'id_bodega_averias': id_bod_av,
                 'nombre_bodega_averias': nom_bod_av,
                 'id_vendedor': id_ven,
+                'cod_vendedor': cod_ven,
                 'nombre_vendedor': nom_ven,
                 'prefijo': prefijos.get(caja.id_doc_consecutivo, ''),
                 'prefijo_caja': caja.prefijo or '',
