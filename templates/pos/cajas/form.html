@@ -44,6 +44,26 @@
                 {% endif %}
             </div>
             <div>
+                <label for="{{ form.id_bodega_averias.id_for_label }}" class="mb-1 block text-sm font-semibold text-gray-700">
+                    Bodega de Averías / Devoluciones{% if form.id_bodega_averias.field.required %} <span class="text-red-500">*</span>{% endif %}
+                </label>
+                {{ form.id_bodega_averias }}
+                <p class="mt-1 text-xs text-gray-500">Opcional. Destino físico para mercancía devuelta por avería o vencimiento; debe ser distinta a la bodega de venta.</p>
+                {% if form.id_bodega_averias.errors %}
+                <p class="mt-1 text-xs text-red-600">{{ form.id_bodega_averias.errors|join:" " }}</p>
+                {% endif %}
+            </div>
+            <div>
+                <label for="{{ form.id_vendedor.id_for_label }}" class="mb-1 block text-sm font-semibold text-gray-700">
+                    Vendedor Asignado (Doors){% if form.id_vendedor.field.required %} <span class="text-red-500">*</span>{% endif %}
+                </label>
+                {{ form.id_vendedor }}
+                <p class="mt-1 text-xs text-gray-500">Opcional. Si se deja vacío, el Cierre Z usará automáticamente el vendedor CJ&lt;código_caja&gt;.</p>
+                {% if form.id_vendedor.errors %}
+                <p class="mt-1 text-xs text-red-600">{{ form.id_vendedor.errors|join:" " }}</p>
+                {% endif %}
+            </div>
+            <div>
                 <label for="{{ form.id_centro_costo.id_for_label }}" class="mb-1 block text-sm font-semibold text-gray-700">
                     {{ form.id_centro_costo.label }}{% if form.id_centro_costo.field.required %} <span class="text-red-500">*</span>{% endif %}
                 </label>

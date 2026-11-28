@@ -1,0 +1,10 @@
+.venv/
+.venv_wsl/
+agent_venv/
+node_modules/
+__pycache__/
+.git/
+.idea/
+.vscode/
+*.sqlite3
+venv/

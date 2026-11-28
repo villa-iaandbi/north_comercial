@@ -4,7 +4,7 @@
 {% block page_title %}Maestro de Cajas POS{% endblock %}
 
 {% block content %}
-<div class="max-w-6xl mx-auto">
+<div class="w-full max-w-[96rem] mx-auto px-4">
     {% if messages %}
     <div class="mb-4 space-y-2">
         {% for message in messages %}
@@ -32,6 +32,8 @@
                     <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">Código</th>
                     <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">Descripción</th>
                     <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">Bodega</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">Bodega Averías</th>
+                    <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">Vendedor</th>
                     <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">Consecutivo</th>
                     <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">Prefijo / Resolución</th>
                     <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">Folios</th>
@@ -42,19 +44,35 @@
             </thead>
             <tbody class="divide-y divide-gray-100">
                 {% for fila in filas %}
-                <tr class="hover:bg-purple-50/40 transition-colors">
-                    <td class="px-4 py-3 text-sm font-mono text-gray-700">{{ fila.caja.id_caja }}</td>
-                    <td class="px-4 py-3 text-sm font-semibold text-gray-900">{{ fila.caja.cod_caja }}</td>
+                <tr class="hover:bg-sky-500/10 transition-colors">
+                    <td class="px-4 py-3 text-sm font-mono text-gray-700 whitespace-nowrap">{{ fila.caja.id_caja }}</td>
+                    <td class="px-4 py-3 text-sm font-semibold text-gray-900 whitespace-nowrap">{{ fila.caja.cod_caja }}</td>
                     <td class="px-4 py-3 text-sm text-gray-700">{{ fila.caja.descripcion }}</td>
-                    <td class="px-4 py-3 text-sm text-gray-700">{{ fila.bodega }}</td>
-                    <td class="px-4 py-3 text-sm text-gray-700">
-                        {{ fila.caja.id_doc_consecutivo }}{% if fila.prefijo %} <span class="ml-1 rounded bg-purple-100 px-2 py-0.5 text-xs font-semibold text-purple-700">{{ fila.prefijo }}</span>{% endif %}
+                    <td class="px-4 py-3 text-sm text-slate-100 whitespace-nowrap">
+                        <span class="font-mono font-semibold text-slate-100">{{ fila.id_bodega }}-{{ fila.nombre_bodega }}</span>
                     </td>
-                    <td class="px-4 py-3 text-sm text-gray-700">
+                    <td class="px-4 py-3 text-sm text-slate-100 whitespace-nowrap">
+                        {% if fila.id_bodega_averias %}
+                        <span class="font-mono font-semibold text-slate-100">{{ fila.id_bodega_averias }}-{{ fila.nombre_bodega_averias }}</span>
+                        {% else %}
+                        <span class="text-xs text-slate-400">— / Principal</span>
+                        {% endif %}
+                    </td>
+                    <td class="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
+                        {% if fila.cod_vendedor %}
+                        <span class="font-mono font-semibold text-gray-900">{{ fila.cod_vendedor }}</span>
+                        {% else %}
+                        <span class="font-mono text-xs text-gray-400">CJ{{ fila.caja.cod_caja }} (auto)</span>
+                        {% endif %}
+                    </td>
+                    <td class="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
+                        {{ fila.caja.id_doc_consecutivo }}{% if fila.prefijo %} <span class="ml-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 px-2 py-0.5 text-xs font-semibold">{{ fila.prefijo }}</span>{% endif %}
+                    </td>
+                    <td class="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
                         {% if fila.prefijo_caja %}
-                        <span class="rounded bg-purple-100 px-2 py-0.5 text-xs font-semibold text-purple-700">{{ fila.prefijo_caja }}</span>
+                        <span class="rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 px-2 py-0.5 text-xs font-semibold">{{ fila.prefijo_caja }}</span>
                         {% elif fila.prefijo %}
-                        <span class="rounded bg-purple-100 px-2 py-0.5 text-xs font-semibold text-purple-700">{{ fila.prefijo }}</span>
+                        <span class="rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 px-2 py-0.5 text-xs font-semibold">{{ fila.prefijo }}</span>
                         {% else %}
                         <span class="text-gray-400">—</span>
                         {% endif %}
@@ -87,14 +105,14 @@
                         <span class="rounded-full bg-gray-200 px-2.5 py-0.5 text-xs font-semibold text-gray-600">Inactiva</span>
                         {% endif %}
                     </td>
-                    <td class="px-4 py-3 text-right">
+                    <td class="px-4 py-3 text-right whitespace-nowrap">
                         <a href="{% url 'pos:cajas_editar' fila.caja.pk %}"
-                            class="text-sm font-semibold text-purple-600 hover:text-purple-800">Editar</a>
+                            class="text-sm text-sky-400 hover:text-sky-300 font-medium whitespace-nowrap">Editar</a>
                     </td>
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="10" class="px-4 py-10 text-center text-sm text-gray-500">
+                    <td colspan="12" class="px-4 py-10 text-center text-sm text-gray-500">
                         No hay cajas registradas. Cree la primera con "+ Nueva Caja".
                     </td>
                 </tr>

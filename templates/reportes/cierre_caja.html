@@ -32,27 +32,34 @@
     </div>
     {% else %}
 
-    <!-- Tarjetas del Arqueo de Efectivo (Base Económica + Ventas Efectivo = Esperado) -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <!-- Tarjetas del Arqueo de Efectivo (Base Económica + Ventas Efectivo - Devoluciones Efectivo = Esperado) -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <!-- Base Económica -->
         <div class="bg-white p-5 rounded-lg shadow-sm border-l-4 border-blue-600">
             <span class="text-xs font-bold uppercase text-gray-500 tracking-wider">1. Base Económica Inicial</span>
-            <h3 class="text-2xl font-black text-blue-900 mt-1">{{ base_economica_cop }}</h3>
+            <h3 class="text-2xl font-black text-blue-900 mt-1 font-mono">{{ base_economica_cop }}</h3>
             <span class="text-[11px] font-semibold text-gray-400">Efectivo inicial en caja</span>
         </div>
 
         <!-- Ventas Efectivo -->
         <div class="bg-white p-5 rounded-lg shadow-sm border-l-4 border-green-600">
             <span class="text-xs font-bold uppercase text-gray-500 tracking-wider">2. (+) Ventas en Efectivo</span>
-            <h3 class="text-2xl font-black text-green-700 mt-1">{{ tot_efectivo_cop }}</h3>
-            <span class="text-[11px] font-semibold text-gray-400">Ingreso por cobranza en efectivo</span>
+            <h3 class="text-2xl font-black text-green-700 mt-1 font-mono">{{ tot_efectivo_cop }}</h3>
+            <span class="text-[11px] font-semibold text-gray-400">Ingreso neto por cobranza en efectivo</span>
+        </div>
+
+        <!-- Devoluciones en Efectivo -->
+        <div class="bg-white p-5 rounded-lg shadow-sm border-l-4 border-red-600">
+            <span class="text-xs font-bold uppercase text-gray-500 tracking-wider">3. (-) Devoluciones en Efectivo</span>
+            <h3 class="text-2xl font-black text-red-700 mt-1 font-mono">- {{ tot_devoluciones_efectivo_cop }}</h3>
+            <span class="text-[11px] font-semibold text-gray-400">Egreso físico por Notas Crédito en efectivo</span>
         </div>
 
         <!-- Efectivo Esperado en Caja -->
         <div class="bg-gray-900 text-white p-5 rounded-lg shadow-md border-l-4 border-yellow-500">
-            <span class="text-xs font-bold uppercase text-gray-400 tracking-wider">3. (=) EFECTIVO ESPERADO EN CAJA</span>
-            <h3 class="text-2xl font-black text-yellow-400 mt-1">{{ efectivo_esperado_cop }}</h3>
-            <span class="text-[11px] font-semibold text-gray-400">Total físico requerido en el arqueo</span>
+            <span class="text-xs font-bold uppercase text-gray-400 tracking-wider">4. (=) EFECTIVO ESPERADO EN CAJA</span>
+            <h3 class="text-2xl font-black text-yellow-400 mt-1 font-mono">{{ efectivo_esperado_cop }}</h3>
+            <span class="text-[11px] font-semibold text-gray-400">Base + Ventas Efectivo - Devoluciones Efectivo</span>
         </div>
     </div>
 
@@ -103,24 +110,28 @@
         {% endif %}
     </div>
 
-    <!-- Desglose Completo por Medios de Pago -->
+    <!-- Desglose Completo por Medios de Pago y Cuadre de Gaveta -->
     <div class="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-        <div class="p-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
-            <h4 class="text-base font-bold text-gray-900">💳 Consolidador de Medios de Pago del Turno</h4>
-            <span class="text-xs font-bold text-gray-500">Tickets Procesados: {{ tickets_count }}</span>
+        <div class="p-4 border-b border-gray-200 bg-gray-50 flex flex-wrap justify-between items-center gap-2">
+            <h4 class="text-base font-bold text-gray-900">💳 Consolidador de Medios de Pago y Movimientos del Turno</h4>
+            <div class="flex items-center gap-3 text-xs font-bold text-gray-500">
+                <span>Tickets Procesados: {{ tickets_count }}</span>
+                <span>•</span>
+                <span>Devoluciones / NC: {{ devoluciones_turno|length }}</span>
+            </div>
         </div>
         <div class="overflow-x-auto">
             <table class="w-full text-left text-sm">
                 <thead class="bg-gray-100 uppercase text-xs text-gray-700 font-extrabold border-b">
                     <tr>
-                        <th class="p-3">Medio de Pago</th>
+                        <th class="p-3">Medio de Pago / Movimiento</th>
                         <th class="p-3 text-center">Tipo de Transacción</th>
                         <th class="p-3 text-right">Monto Procesado (COP)</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-200 font-semibold">
                     <tr>
-                        <td class="p-3 flex items-center font-bold text-gray-900">💵 Efectivo</td>
+                        <td class="p-3 flex items-center font-bold text-gray-900">💵 Efectivo (Ventas Netas)</td>
                         <td class="p-3 text-center text-xs text-gray-500">Pago Directo en Caja</td>
                         <td class="p-3 text-right font-mono font-bold text-gray-900">{{ tot_efectivo_cop }}</td>
                     </tr>
@@ -139,10 +150,103 @@
                         <td class="p-3 text-center text-xs text-purple-700">Redención Puntos Cliente</td>
                         <td class="p-3 text-right font-mono font-bold text-purple-900">{{ tot_puntos_cop }}</td>
                     </tr>
+                    <tr class="bg-amber-50/60">
+                        <td class="p-3 flex items-center font-bold text-amber-900">🎟️ Bonos Redimidos (Ventas)</td>
+                        <td class="p-3 text-center text-xs text-amber-700">Redención de Bono de Compra en Cobro</td>
+                        <td class="p-3 text-right font-mono font-bold text-amber-800">{{ tot_bonos_redimidos_cop }}</td>
+                    </tr>
                     <tr class="bg-gray-900 text-white font-black text-base">
                         <td colspan="2" class="p-3">TOTAL VENTAS BRUTAS DEL TURNO:</td>
                         <td class="p-3 text-right text-green-400 font-mono">{{ tot_ventas_cop }}</td>
                     </tr>
+                    <!-- Bloque de Trazabilidad de Efectivo Esperado y Bonos Emitidos -->
+                    <tr class="bg-blue-50/40">
+                        <td class="p-3 flex items-center font-bold text-blue-900">🏦 (+) Base Económica Inicial</td>
+                        <td class="p-3 text-center text-xs text-blue-700">Apertura de Gaveta</td>
+                        <td class="p-3 text-right font-mono font-bold text-blue-900">{{ base_economica_cop }}</td>
+                    </tr>
+                    <tr class="bg-red-50/60">
+                        <td class="p-3 flex items-center font-bold text-red-800">↩ (-) Devoluciones en Efectivo</td>
+                        <td class="p-3 text-center text-xs text-red-600">Reembolso Físico por Notas Crédito POS</td>
+                        <td class="p-3 text-right font-mono font-bold text-red-700">- {{ tot_devoluciones_efectivo_cop }}</td>
+                    </tr>
+                    <tr class="bg-gray-800 text-white font-black text-sm">
+                        <td colspan="2" class="p-3">EFECTIVO ESPERADO EN CAJA (Base + Ventas Efectivo - Devoluciones Efectivo):</td>
+                        <td class="p-3 text-right text-yellow-400 font-mono text-base">{{ efectivo_esperado_cop }}</td>
+                    </tr>
+                    <tr class="bg-indigo-50/60">
+                        <td class="p-3 flex items-center font-bold text-indigo-900">🎟️ Bonos Emitidos (Devoluciones)</td>
+                        <td class="p-3 text-center text-xs text-indigo-700">Saldo a Favor Generado por Notas Crédito (Sin salida de efectivo)</td>
+                        <td class="p-3 text-right font-mono font-bold text-indigo-800">{{ tot_bonos_emitidos_cop }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Tabla de Devoluciones / Notas Crédito del Turno (ADR-016) -->
+    <div class="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
+        <div class="px-4 py-3 border-b border-gray-200 bg-gray-50 flex flex-wrap justify-between items-center gap-2">
+            <div>
+                <h4 class="text-sm font-bold text-gray-900 uppercase tracking-wide">
+                    ↩ Devoluciones / Notas Crédito del Turno ({{ devoluciones_turno|length }})
+                </h4>
+                <p class="text-[11px] text-gray-500">
+                    Total Notas Crédito: <span class="font-mono font-bold text-gray-800">{{ tot_devoluciones_cop }}</span>
+                    <span class="mx-1.5">•</span>
+                    Efectivo Entregado: <span class="font-mono font-bold text-red-700">{{ tot_devoluciones_efectivo_cop }}</span>
+                    <span class="mx-1.5">•</span>
+                    Bonos Emitidos: <span class="font-mono font-bold text-indigo-700">{{ tot_bonos_emitidos_cop }}</span>
+                </p>
+            </div>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+                <thead class="bg-gray-100 uppercase text-[11px] text-gray-700 font-extrabold">
+                    <tr>
+                        <th class="py-1.5 px-2">N° NC</th>
+                        <th class="py-1.5 px-2">Fecha / Hora</th>
+                        <th class="py-1.5 px-2">Tiquete Origen</th>
+                        <th class="py-1.5 px-2">Supervisor</th>
+                        <th class="py-1.5 px-2">Causal / Bodega</th>
+                        <th class="py-1.5 px-2 text-center">Liquidación</th>
+                        <th class="py-1.5 px-2 text-right">Ítems</th>
+                        <th class="py-1.5 px-2 text-right">Total NC</th>
+                    </tr>
+                </thead>
+                <tbody class="font-medium text-gray-800">
+                    {% for d in devoluciones_turno %}
+                    <tr class="odd:bg-white even:bg-gray-50/80 hover:bg-blue-50/40">
+                        <td class="py-1 px-2 font-mono font-bold text-gray-900">{{ d.numero_devolucion }}</td>
+                        <td class="py-1 px-2 font-mono text-gray-600">{{ d.fecha_devolucion|date:"Y-m-d H:i" }}</td>
+                        <td class="py-1 px-2 font-mono">
+                            {% if d.sin_factura %}
+                                <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">SIN FACTURA</span>
+                            {% else %}
+                                <span class="text-gray-800 font-semibold">{{ d.ticket_origen_numero }}</span>
+                            {% endif %}
+                        </td>
+                        <td class="py-1 px-2 font-semibold text-gray-700">{{ d.supervisor_username }}</td>
+                        <td class="py-1 px-2 text-gray-700">{{ d.causal_codigo }} — {{ d.destino_inventario }}</td>
+                        <td class="py-1 px-2 text-center">
+                            {% if d.modo_liquidacion == 'EFECTIVO' %}
+                                <span class="px-1.5 py-0.5 rounded bg-red-100 text-red-800 font-bold text-[10px]">EFECTIVO</span>
+                            {% elif d.modo_liquidacion == 'BONO' %}
+                                <span class="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold text-[10px]">BONO</span>
+                            {% else %}
+                                <span class="px-1.5 py-0.5 rounded bg-gray-200 text-gray-800 font-bold text-[10px]">{{ d.modo_liquidacion }}</span>
+                            {% endif %}
+                        </td>
+                        <td class="py-1 px-2 text-right font-mono font-bold text-gray-800">{{ d.items_count }}</td>
+                        <td class="py-1 px-2 text-right font-mono font-bold text-gray-900">{{ d.tot_devolucion_cop }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="8" class="py-4 px-2 text-center text-gray-400 italic">
+                            No se registraron devoluciones ni notas crédito en este turno.
+                        </td>
+                    </tr>
+                    {% endfor %}
                 </tbody>
             </table>
         </div>

@@ -4,19 +4,20 @@ import logging
 import re
 import datetime
 import pytz
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Dict, List, Optional
 from django.shortcuts import render
 from django.http import JsonResponse, HttpResponse
 import csv
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from django.views.decorators.http import require_POST
-from django.db import connection
+from django.db import connection, router
 from django.db.models import Q
 from django.utils import timezone
 from django.core.serializers.json import DjangoJSONEncoder
 from core.models import InBodega, CoTercero, PvProveedor, CoCentroCosto, InGravamen, CoDocumento, CoTipoDocumento
-from pos.models import PosTurno, PosTicketHeader
+from pos.models import PosTurno, PosTicketHeader, PosDevolucionHeader
 
 from .services_analisis_ventas import VentasClientesAnalyticsService
 from .services_analisis_productos import VentasProductosAnalyticsService
@@ -151,36 +152,142 @@ def cartera_view(request):
     return render(request, 'reportes/cartera.html', context)
 
 
+def _r2_rep(valor: Any) -> Decimal:
+    if valor is None:
+        return Decimal('0')
+    if isinstance(valor, Decimal):
+        return valor.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    return Decimal(str(valor)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
 def cierre_caja_view(request):
     turno_id = request.GET.get('turno_id')
     caja_id = request.GET.get('caja_id', 'CAJA-01')
-    turno = PosTurno.objects.filter(pk=turno_id).first(
-    ) if turno_id else PosTurno.objects.filter(caja_id=caja_id).order_by('-id_turno').first()
+    token_empresa = str(request.session.get('token_empresa') or '').strip()
+    sqlite_alias = router.db_for_read(PosTurno)
+
+    turnos_qs = PosTurno.objects.using(sqlite_alias)
+    if token_empresa:
+        turnos_qs = turnos_qs.filter(token_empresa=token_empresa)
+
+    if turno_id:
+        turno = turnos_qs.filter(pk=turno_id).first()
+    else:
+        turno = turnos_qs.filter(caja_id=caja_id).order_by('-id_turno').first()
+        if not turno:
+            turno = turnos_qs.order_by('-id_turno').first()
+
     if not turno:
         return render(request, 'reportes/cierre_caja.html', {'turno_encontrado': False, 'message': 'No turnos'})
 
-    tickets = turno.tickets.all()
-    base_economica = turno.base_economica
-    tot_efectivo = sum((t.pago_efectivo for t in tickets), Decimal('0'))
-    tot_tarjeta = sum((t.pago_tarjeta for t in tickets), Decimal('0'))
-    tot_transferencia = sum(
-        (t.pago_transferencia for t in tickets), Decimal('0'))
-    tot_puntos = sum((t.pago_puntos for t in tickets), Decimal('0'))
-    tot_ventas = sum((t.tot_ticket for t in tickets), Decimal('0'))
-    efectivo_esperado = base_economica + tot_efectivo
+    token_filtro = turno.token_empresa or token_empresa
+    tickets_qs = (
+        PosTicketHeader.objects.using(sqlite_alias)
+        .filter(turno=turno, token_empresa=token_filtro)
+        .order_by('fch_ticket')
+    )
+    tickets: List[PosTicketHeader] = list(tickets_qs)
+
+    devoluciones_qs = (
+        PosDevolucionHeader.objects.using(sqlite_alias)
+        .filter(turno=turno, token_empresa=token_filtro)
+        .select_related('ticket_origen')
+        .prefetch_related('detalles')
+        .order_by('-fecha_devolucion')
+    )
+    devoluciones_turno: List[PosDevolucionHeader] = list(devoluciones_qs)
+
+    cero = Decimal('0')
+    base_economica = _r2_rep(turno.base_economica)
+    tot_efectivo_bruto = _r2_rep(sum((_r2_rep(t.pago_efectivo) for t in tickets), cero))
+    tot_efectivo_neto = _r2_rep(
+        sum((max(cero, _r2_rep(t.pago_efectivo) - _r2_rep(t.cambio)) for t in tickets), cero)
+    )
+    tot_efectivo = tot_efectivo_neto
+    tot_tarjeta = _r2_rep(sum((_r2_rep(t.pago_tarjeta) for t in tickets), cero))
+    tot_transferencia = _r2_rep(sum((_r2_rep(t.pago_transferencia) for t in tickets), cero))
+    tot_puntos = _r2_rep(sum((_r2_rep(t.pago_puntos) for t in tickets), cero))
+    tot_bonos_redimidos = _r2_rep(sum((_r2_rep(t.pago_bono) for t in tickets), cero))
+    tot_ventas = _r2_rep(sum((_r2_rep(t.tot_ticket) for t in tickets), cero))
+
+    tot_devoluciones = cero
+    tot_devoluciones_efectivo = cero
+    tot_bonos_emitidos = cero
+    for d in devoluciones_turno:
+        val_tot = _r2_rep(d.tot_devolucion)
+        val_efe = _r2_rep(d.monto_efectivo_entregado)
+        val_bono = _r2_rep(d.monto_bono_generado)
+        tot_devoluciones = _r2_rep(tot_devoluciones + val_tot)
+        tot_devoluciones_efectivo = _r2_rep(tot_devoluciones_efectivo + val_efe)
+        tot_bonos_emitidos = _r2_rep(tot_bonos_emitidos + val_bono)
+        d.tot_devolucion_cop = format_cop(val_tot)
+        d.monto_efectivo_entregado_cop = format_cop(val_efe)
+        d.monto_bono_generado_cop = format_cop(val_bono)
+        d.items_count = len(d.detalles.all())
+        d.ticket_origen_numero = d.ticket_origen.numero_ticket if d.ticket_origen else 'SIN FACTURA'
+
+    # Fórmula SPEC-016 §7.2: Efectivo Esperado = Base Económica + Ventas Efectivo Netas - Devoluciones en Efectivo
+    efectivo_esperado = _r2_rep(base_economica + tot_efectivo_neto - tot_devoluciones_efectivo)
 
     raw_declarado = request.GET.get('efectivo_declarado')
-    efectivo_declarado = None
-    descuadre = Decimal('0')
-    if raw_declarado is not None:
+    efectivo_declarado: Optional[Decimal] = None
+    descuadre = cero
+    if raw_declarado is not None and str(raw_declarado).strip() != '':
         try:
-            efectivo_declarado = Decimal(str(raw_declarado))
-            descuadre = efectivo_declarado - efectivo_esperado
-        except:
+            efectivo_declarado = _r2_rep(Decimal(str(raw_declarado)))
+            descuadre = _r2_rep(efectivo_declarado - efectivo_esperado)
+        except Exception:
             pass
 
-    context = {'turno_encontrado': True, 'turno': turno, 'tickets_count': tickets.count(), 'base_economica': base_economica, 'base_economica_cop': format_cop(base_economica), 'tot_efectivo': tot_efectivo, 'tot_efectivo_cop': format_cop(tot_efectivo), 'tot_tarjeta': tot_tarjeta, 'tot_tarjeta_cop': format_cop(tot_tarjeta), 'tot_transferencia': tot_transferencia, 'tot_transferencia_cop': format_cop(tot_transferencia), 'tot_puntos': tot_puntos, 'tot_puntos_cop': format_cop(tot_puntos), 'tot_ventas': tot_ventas,
-               'tot_ventas_cop': format_cop(tot_ventas), 'efectivo_esperado': efectivo_esperado, 'efectivo_esperado_cop': format_cop(efectivo_esperado), 'efectivo_declarado': efectivo_declarado, 'efectivo_declarado_cop': format_cop(efectivo_declarado) if efectivo_declarado is not None else None, 'descuadre': descuadre, 'descuadre_cop': format_cop(descuadre), 'es_cuadrado': (descuadre == Decimal('0')) if efectivo_declarado is not None else True, 'todos_turnos': PosTurno.objects.order_by('-id_turno')[:10]}
+    todos_turnos = list(turnos_qs.order_by('-id_turno')[:10])
+    medios_pago_resumen: Dict[str, Any] = {
+        'efectivo': tot_efectivo,
+        'tarjeta': tot_tarjeta,
+        'transferencia': tot_transferencia,
+        'puntos': tot_puntos,
+        'bonos_redimidos': tot_bonos_redimidos,
+        'devoluciones_efectivo': tot_devoluciones_efectivo,
+        'bonos_emitidos': tot_bonos_emitidos,
+    }
+
+    context = {
+        'turno_encontrado': True,
+        'turno': turno,
+        'tickets_count': len(tickets),
+        'base_economica': base_economica,
+        'base_economica_cop': format_cop(base_economica),
+        'tot_efectivo_bruto': tot_efectivo_bruto,
+        'tot_efectivo_neto': tot_efectivo_neto,
+        'tot_efectivo': tot_efectivo,
+        'tot_efectivo_cop': format_cop(tot_efectivo),
+        'tot_tarjeta': tot_tarjeta,
+        'tot_tarjeta_cop': format_cop(tot_tarjeta),
+        'tot_transferencia': tot_transferencia,
+        'tot_transferencia_cop': format_cop(tot_transferencia),
+        'tot_puntos': tot_puntos,
+        'tot_puntos_cop': format_cop(tot_puntos),
+        'tot_bonos_redimidos': tot_bonos_redimidos,
+        'tot_bonos_redimidos_cop': format_cop(tot_bonos_redimidos),
+        'tot_ventas': tot_ventas,
+        'tot_ventas_cop': format_cop(tot_ventas),
+        'devoluciones_turno': devoluciones_turno,
+        'devoluciones_count': len(devoluciones_turno),
+        'tot_devoluciones': tot_devoluciones,
+        'tot_devoluciones_cop': format_cop(tot_devoluciones),
+        'tot_devoluciones_efectivo': tot_devoluciones_efectivo,
+        'tot_devoluciones_efectivo_cop': format_cop(tot_devoluciones_efectivo),
+        'tot_bonos_emitidos': tot_bonos_emitidos,
+        'tot_bonos_emitidos_cop': format_cop(tot_bonos_emitidos),
+        'medios_pago_resumen': medios_pago_resumen,
+        'efectivo_esperado': efectivo_esperado,
+        'efectivo_esperado_cop': format_cop(efectivo_esperado),
+        'efectivo_declarado': efectivo_declarado,
+        'efectivo_declarado_cop': format_cop(efectivo_declarado) if efectivo_declarado is not None else None,
+        'descuadre': descuadre,
+        'descuadre_cop': format_cop(descuadre),
+        'es_cuadrado': (descuadre == cero) if efectivo_declarado is not None else True,
+        'todos_turnos': todos_turnos,
+    }
     return render(request, 'reportes/cierre_caja.html', context)
 
 
