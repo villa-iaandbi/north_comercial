@@ -996,7 +996,7 @@ def _resumen_turno(turno):
 
 
 # ----------------------------------------------------------------------
-# Documento 3: Notas Crédito / Devoluciones POS (SPEC-016 v2.0 — COD_NC_POS 332)
+# Documento 3: Notas Crédito / Devoluciones POS (SPEC-016 v2.0 — COD_NC_POS)
 # ----------------------------------------------------------------------
 def _totalizar_devoluciones(devoluciones: List[PosDevolucionHeader]) -> Dict[str, Any]:
     """Totales agregados de las devoluciones pendientes del turno (sin tocar Oracle)."""
@@ -1037,7 +1037,7 @@ def _preparar_config_nc(
     advertencias: List[str],
 ) -> Dict[str, Any]:
     """
-    Resuelve (solo lectura) el tipo de documento COD_NC_POS (default '332'), su plantilla contable
+    Resuelve (solo lectura) el tipo de documento COD_NC_POS, su plantilla contable
     en CO_PLANTILLAS / CO_PLANTILLA_ITEMS, su consecutivo, las cuentas contables de respaldo y
     valida en IN_BODEGAS tanto la bodega de venta como la bodega de averías en cascada.
     """
@@ -1047,7 +1047,11 @@ def _preparar_config_nc(
         except Exception:
             return ''
 
-    cod_nc = param('COD_NC_POS') or param('COD_POS_NC') or '332'
+    cod_nc = param('COD_NC_POS')
+    if not cod_nc:
+        raise ValueError(
+            "Falta configurar el parámetro 'COD_NC_POS' en SG_PARAMETROS para consolidar Notas Crédito POS."
+        )
     with oracle.cursor() as cursor:
         cursor.execute(
             "SELECT td.ID_TIPO_DOCUMENTO, td.COD_TIPO_DOCUMENTO FROM CO_TIPO_DOCUMENTOS td "
@@ -1254,7 +1258,7 @@ def _armar_asiento_nc(
     advertencias: List[str],
 ) -> Dict[str, Any]:
     """
-    Asiento contable del Documento 3 (COD_NC_POS — Tipo 332):
+    Asiento contable del Documento 3 (COD_NC_POS):
       - Débitos (Reversión de ingresos e impuestos):
         * Devoluciones en ventas (MCIA1..5 o fallback POS_CTA_DEV_VENTAS) por tot_mercancia.
         * IVA (TOT_IVA2..5 o POS_CTA_IVA) por tot_iva.
@@ -1572,7 +1576,7 @@ def consolidar_cierre_z(turno_id, id_sistema='1', dry_run=False):
         inventario = {'lineas': [], 'costo_total': CERO}
         asiento = {'lineas': [], 'sum_debito': CERO, 'sum_credito': CERO, 'ajuste': CERO}
 
-    # Preparación Documento 3: Notas Crédito POS (COD_NC_POS — Tipo 332)
+    # Preparación Documento 3: Notas Crédito POS (COD_NC_POS)
     config_nc: Optional[Dict[str, Any]] = None
     inventario_nc: Dict[str, Any] = {'lineas': [], 'items_count': 0, 'costo_total_venta': CERO, 'ENTRA_SALE': 'E'}
     asiento_nc: Dict[str, Any] = {'lineas': [], 'sum_debito': CERO, 'sum_credito': CERO, 'ajuste': CERO, 'cuadra': True}
@@ -1666,7 +1670,6 @@ def consolidar_cierre_z(turno_id, id_sistema='1', dry_run=False):
         'id_tercero': TERCERO_POS, 'cuentas': config['cuentas'], 'id_doc_consecutivo': config['id_doc_consecutivo'] or None,
         'cod_pos_tef': tef_cfg['cod'] if tef_cfg else None,
         'id_tipo_documento_tef': tef_cfg['id_tipo_documento'] if tef_cfg else None,
-        'cod_pos_nc': config_nc['cod'] if config_nc else None,
         'cod_nc_pos': config_nc['cod'] if config_nc else None,
         'id_tipo_documento_nc': config_nc['id_tipo_documento'] if config_nc else None,
         'id_bodega_averias': config_nc['id_bodega_averias'] if config_nc else (config['caja'].get('id_bodega_averias') or None),
@@ -1874,7 +1877,7 @@ def consolidar_cierre_z(turno_id, id_sistema='1', dry_run=False):
                         'num_ticket': num_ticket, 'valor': _r2(valor_tarjeta),
                     })
 
-        # 4.B. Documento 3: Consolidado de Notas Crédito POS (COD_NC_POS — Tipo 332)
+        # 4.B. Documento 3: Consolidado de Notas Crédito POS (COD_NC_POS)
         if devoluciones_pendientes and config_nc:
             if nc_existente:
                 vID_DOC_NC, num_documento_nc = nc_existente
