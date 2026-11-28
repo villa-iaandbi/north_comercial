@@ -1,7 +1,25 @@
+import hashlib
 import re
+from decimal import Decimal
+from typing import Optional
 
 from django.db import models
-from decimal import Decimal
+
+
+def _clave_tenant(token: Optional[str], valor: Optional[str]) -> str:
+    """
+    Llave primaria por tenant para tablas cuya PK es un código de negocio:
+    evita colisiones entre empresas ('CJ01-1' o 'DEV-CJ01-1' existe en todas).
+    Sin token devuelve el valor tal cual.
+    """
+    val = str(valor or '').strip()
+    tok = str(token or '').strip()
+    if not tok or not val:
+        return val
+    prefijo = f"{hashlib.sha1(tok.encode('utf-8')).hexdigest()[:8]}~"
+    if val.startswith(prefijo):
+        return val
+    return f"{prefijo}{val}"
 
 class PosTurno(models.Model):
     id_turno = models.BigAutoField(primary_key=True)
@@ -37,6 +55,8 @@ class PosTicketHeader(models.Model):
     pago_tarjeta = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0'))
     pago_transferencia = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0'))
     pago_puntos = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0'))
+    pago_bono = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0'))
+    codigo_bono_redimido = models.CharField(max_length=250, blank=True, default='')
     puntos_ganados = models.IntegerField(default=0)
     puntos_redimidos_ticket = models.IntegerField(default=0)
     cambio = models.DecimalField(max_digits=15, decimal_places=2, default=Decimal('0'))
@@ -164,6 +184,146 @@ class PosPuntosCliente(models.Model):
 
     def __str__(self):
         return f"Puntos Cliente {self.id_tercero}: {self.puntos_saldo} pts"
+
+
+# ==========================================
+# DEVOLUCIONES POS, NOTAS CRÉDITO Y BONOS (SPEC-016 v2.0)
+# ==========================================
+
+class PosDevolucionHeader(models.Model):
+    devolucion_id = models.CharField(max_length=160, primary_key=True)
+    numero_devolucion = models.CharField(max_length=60, db_index=True)
+    sin_factura = models.BooleanField(default=False)
+    ticket_origen = models.ForeignKey(
+        PosTicketHeader,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='devoluciones',
+    )
+    turno = models.ForeignKey(
+        PosTurno,
+        on_delete=models.PROTECT,
+        related_name='devoluciones',
+    )
+    caja_id = models.CharField(max_length=20)
+    id_sistema = models.CharField(max_length=30, default='1')
+    token_empresa = models.CharField(max_length=100, default='', db_index=True)
+    fecha_devolucion = models.DateTimeField()
+    cajero_username = models.CharField(max_length=100, blank=True, default='')
+    supervisor_username = models.CharField(max_length=100)
+    id_tercero_cliente = models.CharField(max_length=40, blank=True, default='')
+    causal_codigo = models.CharField(max_length=30)
+    destino_inventario = models.CharField(max_length=20)
+    modo_liquidacion = models.CharField(max_length=20)
+    observacion = models.TextField()
+    tot_mercancia = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0'))
+    tot_iva = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0'))
+    tot_impoconsumo = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0'))
+    tot_devolucion = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0'))
+    monto_efectivo_entregado = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0'))
+    monto_bono_generado = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0'))
+    consolidado_cierre = models.BooleanField(default=False, db_index=True)
+    fecha_consolidacion = models.DateTimeField(null=True, blank=True)
+    id_documento_cierre_nc = models.CharField(max_length=60, blank=True, default='')
+
+    def save(self, *args, **kwargs):
+        if not self.devolucion_id and self.numero_devolucion:
+            self.devolucion_id = _clave_tenant(self.token_empresa, self.numero_devolucion)
+        elif self.devolucion_id and self.token_empresa:
+            self.devolucion_id = _clave_tenant(self.token_empresa, self.devolucion_id)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"Devolución {self.numero_devolucion} (${self.tot_devolucion})"
+
+
+class PosDevolucionDetail(models.Model):
+    devolucion = models.ForeignKey(
+        PosDevolucionHeader,
+        on_delete=models.CASCADE,
+        related_name='detalles',
+    )
+    ticket_detail_origen = models.ForeignKey(
+        PosTicketDetail,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name='devoluciones_detalle',
+    )
+    token_empresa = models.CharField(max_length=100, default='', db_index=True)
+    id_sistema = models.CharField(max_length=30, default='1')
+    id_articulo = models.CharField(max_length=60)
+    cod_articulo = models.CharField(max_length=60)
+    descripcion = models.CharField(max_length=255)
+    unidad_medida = models.CharField(max_length=30, blank=True, default='')
+    cantidad_devuelta = models.DecimalField(max_digits=12, decimal_places=3)
+    precio_unitario_neto = models.DecimalField(max_digits=14, decimal_places=2)
+    porcentaje_iva = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0'))
+    vlr_iva = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0'))
+    vlr_impoconsumo = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0'))
+    subtotal_neto = models.DecimalField(max_digits=14, decimal_places=2)
+    total_linea = models.DecimalField(max_digits=14, decimal_places=2)
+
+    def __str__(self):
+        return f"Dev {self.devolucion_id}: {self.id_articulo} x {self.cantidad_devuelta}"
+
+
+class PosBonoCliente(models.Model):
+    bono_id = models.CharField(max_length=160, primary_key=True)
+    codigo_bono = models.CharField(max_length=60, db_index=True)
+    codigo_seguridad = models.CharField(max_length=16, blank=True, default='')
+    token_empresa = models.CharField(max_length=100, default='', db_index=True)
+    id_sistema = models.CharField(max_length=30, default='1')
+    devolucion_origen = models.OneToOneField(
+        PosDevolucionHeader,
+        on_delete=models.PROTECT,
+        related_name='bono_generado',
+    )
+    id_tercero = models.CharField(max_length=40, blank=True, default='')
+    valor_inicial = models.DecimalField(max_digits=14, decimal_places=2)
+    saldo_disponible = models.DecimalField(max_digits=14, decimal_places=2)
+    estado = models.CharField(max_length=20, default='ACTIVO', db_index=True)
+    fecha_emision = models.DateTimeField()
+    fecha_vencimiento = models.DateField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['token_empresa', 'codigo_bono'],
+                name='uq_pos_bono_tenant_codigo',
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.bono_id and self.codigo_bono:
+            self.bono_id = _clave_tenant(self.token_empresa, self.codigo_bono)
+        elif self.bono_id and self.token_empresa:
+            self.bono_id = _clave_tenant(self.token_empresa, self.bono_id)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"Bono {self.codigo_bono} ({self.estado}) - Saldo: ${self.saldo_disponible}"
+
+
+class PosBonoRedencion(models.Model):
+    bono = models.ForeignKey(
+        PosBonoCliente,
+        on_delete=models.PROTECT,
+        related_name='redenciones',
+    )
+    ticket_destino = models.ForeignKey(
+        PosTicketHeader,
+        on_delete=models.PROTECT,
+        related_name='bonos_redimidos',
+    )
+    token_empresa = models.CharField(max_length=100, default='', db_index=True)
+    id_sistema = models.CharField(max_length=30, default='1')
+    valor_redimido = models.DecimalField(max_digits=14, decimal_places=2)
+    fecha_redencion = models.DateTimeField()
+
+    def __str__(self):
+        return f"Redención {self.bono_id} -> {self.ticket_destino_id}: ${self.valor_redimido}"
 
 
 class TsCaja(models.Model):
