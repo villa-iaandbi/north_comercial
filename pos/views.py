@@ -986,6 +986,39 @@ def api_sync_tickets(request):
                 tickets_resultado.append(_procesar_tiquete_pos(request, existente, empresa_ctx, es_nuevo=False))
                 continue
 
+            # Validación de medios de pago ANTES de crear el tiquete: efectivo neto + tarjeta + transferencia + puntos = total.
+            try:
+                v_total = Decimal(str(t_data.get('tot_ticket') or 0))
+                v_efectivo = Decimal(str(t_data.get('pago_efectivo') or 0))
+                v_tarjeta = Decimal(str(t_data.get('pago_tarjeta') or 0))
+                v_transf = Decimal(str(t_data.get('pago_transferencia') or 0))
+                v_puntos = Decimal(str(t_data.get('pago_puntos') or 0))
+                v_cambio = Decimal(str(t_data.get('cambio') or 0))
+            except Exception:
+                return JsonResponse({
+                    'status': 'error',
+                    'message': f'Tiquete {ticket_id} rechazado: valores de pago o total no numéricos.',
+                }, status=400)
+            no_efectivo = v_tarjeta + v_transf + v_puntos
+            if no_efectivo > v_total + Decimal('1'):
+                return JsonResponse({
+                    'status': 'error',
+                    'message': f'Tiquete {ticket_id} rechazado: los medios electrónicos (tarjeta + transferencia + puntos = '
+                               f'{no_efectivo}) superan el total de la factura ({v_total}).',
+                }, status=400)
+            if v_cambio > v_efectivo + Decimal('1'):
+                return JsonResponse({
+                    'status': 'error',
+                    'message': f'Tiquete {ticket_id} rechazado: el cambio ({v_cambio}) supera el efectivo recibido ({v_efectivo}).',
+                }, status=400)
+            if abs((v_efectivo - v_cambio + no_efectivo) - v_total) > Decimal('1'):
+                return JsonResponse({
+                    'status': 'error',
+                    'message': f'Tiquete {ticket_id} rechazado: efectivo neto ({v_efectivo - v_cambio}) + tarjeta + transferencia '
+                               f'+ puntos ({no_efectivo}) = {v_efectivo - v_cambio + no_efectivo} no coincide con el total '
+                               f'del tiquete ({v_total}).',
+                }, status=400)
+
             id_tercero = t_data.get('id_tercero', '222222222222')
             puntos_ganados = int(t_data.get('puntos_ganados', 0))
             puntos_redimidos = int(t_data.get('puntos_redimidos_ticket', 0))
@@ -1076,29 +1109,46 @@ def api_sync_tickets(request):
 
 @csrf_exempt
 def api_cierre_z(request):
-    """Ejecuta el Cierre Z de la caja: Consolidación Kardex + Asiento Contable Maestro en Oracle."""
+    """
+    Cierre Z de la caja (Consolidación Kardex + Asiento Contable Maestro en Oracle).
+    dry_run (JSON o ?dry_run=): simulación de solo lectura que devuelve la vista previa sin escribir nada.
+    Errores de validación de negocio (ValueError) -> HTTP 400; fallos inesperados -> HTTP 500.
+    """
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido'}, status=405)
 
     try:
-        data = json.loads(request.body)
-        caja_id = _caja_id_sesion(request, enviado=data.get('caja_id'))
+        data = json.loads(request.body) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'JSON inválido en la solicitud.'}, status=400)
+    payload = {str(k).lower(): v for k, v in data.items()} if isinstance(data, dict) else {}
+
+    raw_dry = payload.get('dry_run', request.GET.get('dry_run', False))
+    dry_run = raw_dry is True or str(raw_dry).strip().lower() in ('1', 'true', 'si', 'yes')
+
+    try:
+        caja_id = _caja_id_sesion(request, enviado=payload.get('caja_id'))
 
         turno = PosTurno.objects.filter(
             caja_id=caja_id, estado='ABIERTO', token_empresa=_token_empresa_sesion(request)
         ).order_by('-id_turno').first()
         if not turno:
-            return JsonResponse({'status': 'error', 'message': 'No hay un turno abierto para cerrar.'}, status=400)
+            return JsonResponse(
+                {'status': 'error', 'dry_run': dry_run, 'message': 'No hay un turno abierto para cerrar.'},
+                status=400
+            )
 
-        res = consolidar_cierre_z(turno.id_turno, id_sistema=_id_sistema_sesion(request))
-        if res.get('status') == 'success':
-            return JsonResponse(res)
-        else:
-            return JsonResponse(res, status=400)
+        res = consolidar_cierre_z(turno.id_turno, id_sistema=_id_sistema_sesion(request), dry_run=dry_run)
+        if res.get('status') in ('success', 'preview'):
+            return JsonResponse(res, status=200)
+        return JsonResponse(res, status=400)
 
+    except ValueError as ve:
+        # Validación de negocio: parámetros/plantillas faltantes, descuadre contable, etc.
+        return JsonResponse({'status': 'error', 'dry_run': dry_run, 'message': str(ve)}, status=400)
     except Exception as e:
-        logger.error(f"Error en Cierre Z POS: {e}")
-        return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
+        logger.exception(f"Error en Cierre Z POS: {e}")
+        return JsonResponse({'status': 'error', 'dry_run': dry_run, 'message': str(e)}, status=500)
 
 
 # ==========================================
