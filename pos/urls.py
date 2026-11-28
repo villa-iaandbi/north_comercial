@@ -43,4 +43,11 @@ urlpatterns = [
     path('api/promociones/catalogos/', views_promociones.api_promociones_catalogos, name='api_promociones_catalogos'),
     path('api/puntos/saldo/', views.api_puntos_saldo, name='api_puntos_saldo'),
     path('api/puntos/redimir/', views.api_puntos_redimir, name='api_puntos_redimir'),
+
+    # SPEC-016 v2.0: Devoluciones POS, Notas Crédito y Bonos de Compra
+    path('api/devoluciones/validar-supervisor/', views.api_validar_supervisor_pos, name='api_validar_supervisor_pos'),
+    path('api/tickets/detalle/', views.api_ticket_detalle_devolucion, name='api_ticket_detalle_devolucion'),
+    path('api/devoluciones/articulo-libre/', views.api_articulo_devolucion_libre, name='api_articulo_devolucion_libre'),
+    path('api/devoluciones/crear/', views.api_crear_sincronizar_devolucion, name='api_crear_sincronizar_devolucion'),
+    path('api/bonos/validar/', views.api_validar_bono, name='api_validar_bono'),
 ]
