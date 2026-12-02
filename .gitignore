@@ -49,3 +49,6 @@ __pycache__/
 .open_code/
 .opencode/
 
+
+# Static files collected (collectstatic)
+staticfiles/
