@@ -191,7 +191,7 @@
             </button>
             <button type="button" @click="abrirConfigTeclas()" title="Configurar teclas de función"
                     class="bg-gray-700 hover:bg-gray-600 font-bold px-2 py-1 rounded text-xs">⌨ Teclas (F1-F12)</button>
-            <button x-show="!turno.abierto" style="display:none" @click="showAperturaModal = true" class="btn-pos-success text-xs py-1 px-3">+ Apertura de Caja</button>
+            <a x-show="!turno.abierto" style="display:none" href="{% url 'pos:apertura_turno' %}" class="btn-pos-success text-xs py-1 px-3">+ Apertura de Caja</a>
             <button type="button" x-show="turno.abierto" style="display:none" @click="iniciarFlujoDevolucion()"
                     :disabled="!turno.abierto || cart.length > 0"
                     :title="cart.length > 0 ? 'Limpia o cobra el carrito actual antes de abrir Devoluciones / NC' : 'Registrar Devolución / Nota Crédito POS'"
@@ -420,27 +420,6 @@
                     class="btn-pos-success w-full mt-2 py-2.5 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed shrink-0">
                 💳 COBRAR TICKET (<span x-text="formatCOP(totTicket)"></span>) <span class="pos-fkey text-sm opacity-80" x-text="teclaDe('cobrar')"></span>
             </button>
-        </div>
-    </div>
-
-    <!-- MODAL 1: APERTURA DE CAJA -->
-    <div x-show="showAperturaModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-70 p-4" style="display: none;">
-        <div class="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border-4 border-blue-600">
-            <h3 class="text-2xl font-black text-gray-900 mb-2">🔓 Apertura de Caja POS</h3>
-            <p class="text-sm text-gray-600 mb-4">Ingresa la <strong>Base Económica inicial</strong> recibida en efectivo antes de iniciar las ventas del turno.</p>
-            
-            <form @submit.prevent="submitApertura()">
-                <div class="mb-4">
-                    <label class="block text-sm font-extrabold text-gray-700 uppercase mb-1">Base Económica ($ COP):</label>
-                    <input type="number" step="100" min="0" x-model="aperturaBase" required
-                           class="w-full text-2xl font-black p-3 border-2 border-gray-300 rounded-lg focus:border-blue-600 focus:outline-none text-right">
-                </div>
-                <div class="flex justify-end space-x-3 mt-6">
-                    <button type="submit" class="btn-pos-primary w-full py-3">
-                        CONFIRMAR APERTURA
-                    </button>
-                </div>
-            </form>
         </div>
     </div>
 
@@ -1732,7 +1711,6 @@ function posApp() {
         horaActual: '',
         
         // Modales
-        showAperturaModal: false,
         showClienteModal: false,
         showPaymentModal: false,
         showCierreZModal: false,
@@ -1745,7 +1723,6 @@ function posApp() {
         showReceiptModal: false,
         
         // Form inputs
-        aperturaBase: 100000,
         pagoEfectivo: '',
         pagoTarjeta: 0,
         tefAprobacion: '',
@@ -1935,7 +1912,10 @@ function posApp() {
                     await this.aplicarRespuestaTurno(data, true);
                 } else {
                     await this.aplicarRespuestaTurno(data, false);
-                    this.showAperturaModal = true;
+                    if (this.isOnline) {
+                        window.location.href = "{% url 'pos:apertura_turno' %}";
+                        return;
+                    }
                 }
             } catch (e) {
                 console.warn('[POS] Error al verificar estado del turno online, operando offline:', e);
@@ -2698,7 +2678,7 @@ function posApp() {
         },
 
         get hayModalAbierto() {
-            return this.showAperturaModal || this.showClienteModal || this.showPaymentModal ||
+            return this.showClienteModal || this.showPaymentModal ||
                    this.showCierreZModal || this.showReceiptModal || this.showFkeysModal ||
                    this.showSupervisorAuthModal || this.showDevolucionModal || this.showDevolucionReceiptModal;
         },
@@ -2840,7 +2820,7 @@ function posApp() {
         },
 
         manejarFkey(tecla) {
-            if (this.showFkeysModal || this.showAperturaModal || this.showCierreZModal || this.showReceiptModal ||
+            if (this.showFkeysModal || this.showCierreZModal || this.showReceiptModal ||
                 this.showSupervisorAuthModal || this.showDevolucionModal || this.showDevolucionReceiptModal) return;
             const accion = this.FKEY_ACCIONES.find(a => this.fkeys[a.id] === tecla);
             if (!accion) return;
@@ -3272,26 +3252,6 @@ function posApp() {
 
         printThermalReceipt() {
             window.print();
-        },
-
-        async submitApertura() {
-            try {
-                const res = await fetch('/pos/api/shift/open/', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ caja_id: this.turno.caja_id || undefined, base_economica: this.aperturaBase })
-                });
-                const data = await res.json();
-                if (data.status === 'success') {
-                    await this.aplicarRespuestaTurno(data, true);
-                    this.showAperturaModal = false;
-                    alert('Turno de caja abierto correctamente.');
-                } else {
-                    alert('Error: ' + data.message);
-                }
-            } catch (e) {
-                alert('No fue posible realizar la apertura online: ' + e.message);
-            }
         },
 
         async searchTerceros() {
@@ -4127,7 +4087,6 @@ function posApp() {
                     this.turno = { abierto: false, id_turno: null, caja_id: this.turno.caja_id, base_economica: 0, tickets_count: 0 };
                     await this.guardarTurnoLocal();  // conserva la numeración de la caja para la próxima apertura
                     await window.posDB.runGarbageCollection();
-                    this.showAperturaModal = true;
                 } else {
                     this.cierreZError = data.message || 'Error al ejecutar el Cierre Z.';
                 }

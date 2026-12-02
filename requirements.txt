@@ -16,3 +16,5 @@ xhtml2pdf
 pandas>=1.0.0
 openpyxl>=3.1.0
 whitenoise>=6.6.0,<7.0.0
+pydyf==0.10.0
+qrcode[pil]

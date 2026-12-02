@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.db import router, transaction
@@ -136,16 +136,21 @@ def _id_sistema_sesion(request):
 def _caja_id_sesion(request, fallback='CAJA-01', enviado=None):
     """
     Caja activa del POS. Prioridad: request.session['caja_id'] (la que fijó la apertura de
-    turno con TS_CAJAS.COD_CAJA), luego el valor enviado (body JSON o ?caja_id=) y por último
-    el fallback.
+    turno con TS_CAJAS.COD_CAJA), luego el valor enviado (body JSON o ?caja_id=), luego la caja
+    del último turno ABIERTO del tenant y por último el fallback.
     """
     caja = (
         request.session.get('caja_id')
         or enviado
         or request.GET.get('caja_id')
-        or fallback
     )
-    return str(caja).strip() or fallback
+    if not caja:
+        turno_abierto = PosTurno.objects.filter(
+            estado='ABIERTO', token_empresa=_token_empresa_sesion(request)
+        ).order_by('-id_turno').first()
+        if turno_abierto:
+            caja = turno_abierto.caja_id
+    return str(caja or fallback).strip() or fallback
 
 
 def _a_int(valor, default=0):
@@ -679,6 +684,11 @@ def pos_home(request):
     turno_abierto = PosTurno.objects.filter(
         estado='ABIERTO', token_empresa=_token_empresa_sesion(request)
     ).order_by('-id_turno').first()
+    if turno_abierto is None:
+        return redirect('pos:apertura_turno')
+    if not request.session.get('caja_id'):
+        request.session['caja_id'] = turno_abierto.caja_id
+        request.session['turno_id'] = turno_abierto.id_turno
     context = {
         'turno_abierto': turno_abierto
     }
@@ -927,6 +937,11 @@ def api_shift_open(request):
     try:
         data = json.loads(request.body)
         caja_id = _caja_id_sesion(request, enviado=data.get('caja_id'))
+        if _obtener_numeracion_caja(caja_id) is None:
+            return JsonResponse({
+                'status': 'error',
+                'message': 'La caja seleccionada no existe en TS_CAJAS. Realice la apertura desde /pos/apertura/.'
+            }, status=400)
         # El usuario sale de la sesión POS; el body nunca define quién abre el turno.
         usuario = (
             (request.session.get('pos_user') or {}).get('email')
